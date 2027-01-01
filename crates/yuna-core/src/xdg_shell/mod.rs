@@ -20,7 +20,8 @@ mod foreign;
 mod positioner;
 mod roles;
 
-use rustc_hash::FxHashMap;
+use std::collections::HashMap;
+
 use yuna_surfaces::UpdateNumber;
 use yuna_wayland::xdg_shell::{
     PopupConfigure, PopupError, PopupRequest, PositionerRequest, SUSPENDED_SINCE,
@@ -184,15 +185,15 @@ struct Popup {
 #[derive(Debug, Default)]
 pub(crate) struct XdgShell {
     /// How many `xdg_surface`s live that each `xdg_wm_base` made; none for 0.
-    wm_bases: FxHashMap<ObjectId, usize>,
-    positioners: FxHashMap<ObjectId, positioner::Asked>,
-    xdg_surfaces: FxHashMap<ObjectId, XdgSurface>,
+    wm_bases: HashMap<ObjectId, usize>,
+    positioners: HashMap<ObjectId, positioner::Asked>,
+    xdg_surfaces: HashMap<ObjectId, XdgSurface>,
     /// The `xdg_surface` of each `wl_surface` that has one.
-    on_surface: FxHashMap<ObjectId, ObjectId>,
-    toplevels: FxHashMap<ObjectId, Toplevel>,
-    popups: FxHashMap<ObjectId, Popup>,
+    on_surface: HashMap<ObjectId, ObjectId>,
+    toplevels: HashMap<ObjectId, Toplevel>,
+    popups: HashMap<ObjectId, Popup>,
     /// The `wl_surface` of each `xdg_toplevel`, `xdg_popup`, decoration and dialog.
-    of_object: FxHashMap<ObjectId, ObjectId>,
+    of_object: HashMap<ObjectId, ObjectId>,
     foreign: foreign::Foreign,
 }
 
@@ -949,6 +950,11 @@ impl XdgShell {
     /// The positioner of the popup `surface`.
     pub(crate) fn popup_positioner(&self, surface: &ObjectId) -> Option<Positioner> {
         Some(self.popups.get(surface)?.positioner)
+    }
+
+    /// Where the client of the popup `surface` was told last to show it; none before its first configure.
+    pub(crate) fn popup_told(&self, surface: &ObjectId) -> Option<Place> {
+        self.popups.get(surface)?.role.configures.told()
     }
 
     /// Where the popup `surface` shows, from its parent's window geometry: as its configure said that its

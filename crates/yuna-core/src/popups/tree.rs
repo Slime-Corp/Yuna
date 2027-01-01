@@ -8,13 +8,16 @@
 //!
 //! It knows surfaces by their ids, and tells nobody anything: `popups.rs` does.
 
-use rustc_hash::FxHashMap;
+use std::collections::HashMap;
+
+use yuna_types::OutputId;
 use yuna_wayland::ObjectId;
 
+use super::beside::Beside;
 use super::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 
 /// A popup that is open. `T` is what its reader needs of it: its surface, to draw it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Popup<T> {
     pub shown: T,
     surface: ObjectId,
@@ -27,9 +30,17 @@ pub(crate) struct Popup<T> {
     pub at: (i32, i32),
     /// Its window geometry's corner in its own surface.
     pub geometry: (i32, i32),
+    /// How many popups opened before it, of any root.
+    pub opened: u64,
+    /// The outputs that show it beside its own (`popups/beside.rs`).
+    pub beside: Beside,
 }
 
 impl<T> Popup<T> {
+    pub(crate) fn surface(&self) -> &ObjectId {
+        &self.surface
+    }
+
     /// The surface it opened on, a popup's or its root.
     pub(crate) fn parent(&self) -> &ObjectId {
         &self.parent
@@ -62,16 +73,19 @@ pub(crate) enum Refused {
 #[derive(Debug)]
 pub(crate) struct Popups<T> {
     /// Each root's, in the order that they opened: back to front. None is empty.
-    of_root: FxHashMap<ObjectId, Vec<Popup<T>>>,
+    of_root: HashMap<ObjectId, Vec<Popup<T>>>,
     /// The root of each popup.
-    roots: FxHashMap<ObjectId, ObjectId>,
+    roots: HashMap<ObjectId, ObjectId>,
+    /// How many popups opened.
+    opened: u64,
 }
 
 impl<T> Default for Popups<T> {
     fn default() -> Self {
         Popups {
-            of_root: FxHashMap::default(),
-            roots: FxHashMap::default(),
+            of_root: HashMap::new(),
+            roots: HashMap::new(),
+            opened: 0,
         }
     }
 }
@@ -110,7 +124,10 @@ impl<T> Popups<T> {
             in_parent: (0, 0),
             at,
             geometry: (0, 0),
+            opened: self.opened,
+            beside: Beside::default(),
         });
+        self.opened += 1;
         Ok(())
     }
 
@@ -145,23 +162,23 @@ impl<T> Popups<T> {
     }
 
     /// The popup of `surface` committed: its window geometry's corner is at `in_parent` from its
-    /// parent's, and at `geometry` in its own surface. Those that hang from it follow.
+    /// parent's, and at `geometry` in its own surface. Those that hang from it follow. True if they moved.
     pub(crate) fn moved(
         &mut self,
         surface: &ObjectId,
         in_parent: (i32, i32),
         geometry: (i32, i32),
-    ) {
+    ) -> bool {
         let popups = self.roots.get(surface);
         let Some(popups) = popups.and_then(|root| self.of_root.get_mut(root)) else {
-            return;
+            return false;
         };
         let Some(from) = popups.iter().position(|popup| popup.surface == *surface) else {
-            return;
+            return false;
         };
         popups[from].geometry = geometry;
         if popups[from].in_parent == in_parent {
-            return;
+            return false;
         }
         popups[from].in_parent = in_parent;
         // A parent comes before what hangs from it: its own place is right by then.
@@ -174,6 +191,25 @@ impl<T> Popups<T> {
                 corner.0.saturating_add(popup.in_parent.0),
                 corner.1.saturating_add(popup.in_parent.1),
             );
+        }
+        true
+    }
+
+    /// The popups that `output` shows beside their own.
+    pub(crate) fn beside(&self, output: OutputId) -> impl Iterator<Item = &Popup<T>> {
+        let popups = self.of_root.values().flatten();
+        popups.filter(move |popup| popup.beside.outputs.contains(&output))
+    }
+
+    /// The outputs that show the popup of `surface` beside its own are those of `beside`.
+    pub(crate) fn set_beside(&mut self, surface: &ObjectId, beside: Beside) {
+        let popups = self.roots.get(surface);
+        let mut popups = popups
+            .and_then(|root| self.of_root.get_mut(root))
+            .into_iter()
+            .flatten();
+        if let Some(popup) = popups.find(|popup| popup.surface == *surface) {
+            popup.beside = beside;
         }
     }
 
@@ -215,7 +251,7 @@ impl<T> Popups<T> {
         closed
     }
 
-    /// Every root that has a popup, for tests.
+    /// Every root that has a popup.
     pub(crate) fn roots(&self) -> impl Iterator<Item = &ObjectId> {
         self.of_root.keys()
     }

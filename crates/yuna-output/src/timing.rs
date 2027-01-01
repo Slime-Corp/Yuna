@@ -26,7 +26,7 @@ pub fn later(a: RefreshAt, b: RefreshAt) -> RefreshAt {
 /// [ADR-0046](../../../docs/adr/0046-emulated-vrr-amdgpus-rule-checked-on-the-monitor.md)).
 ///
 /// Its boundaries, or its panel, count refreshes from 0 at their start: the output's creation,
-/// or the last change of its rate or VRR range. The output's own numbers go on across a change:
+/// the last change of its rate or VRR range, or the last refresh that its screen told ([`Timing::learn`]). The output's own numbers go on across a change:
 /// their refresh `k` is the output's refresh `first_seq + k`, so that presentation feedback
 /// never counts back.
 #[derive(Debug)]
@@ -74,6 +74,20 @@ impl Timing {
         }
         let next = self.reachable(now, last, false);
         *self = Timing::new(mode, now.max(last.at), next.seq.saturating_sub(1));
+    }
+
+    /// Learns that a frame promised refresh `promised` showed at `at`, and gives the refresh that it was: the one whose
+    /// boundary is the nearest, never one before `promised`. The boundaries are counted from there, and keep their
+    /// numbers. A panel under VRR, which only Yuna plays today, begins where it says itself: it learns nothing.
+    pub fn learn(&mut self, at: Duration, promised: u64) -> RefreshAt {
+        let Cadence::Fixed(boundaries) = &mut self.cadence else {
+            return RefreshAt { seq: promised, at };
+        };
+        let nearest = boundaries.first_at_or_after(at.saturating_sub(boundaries.period() / 2));
+        let seq = self.first_seq.saturating_add(nearest).max(promised);
+        boundaries.created_at = at;
+        self.first_seq = seq;
+        RefreshAt { seq, at }
     }
 
     /// The output's refresh `seq` as its boundaries or its panel number it. A refresh is never
@@ -181,7 +195,7 @@ pub enum RefreshLength {
 /// never add up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Boundaries {
-    /// When they were made: the output's creation, or the last change of its rate.
+    /// When they were made: the output's creation, the last change of its rate, or the last refresh told.
     created_at: Duration,
     refresh_millihertz: u32,
 }
@@ -318,5 +332,31 @@ mod tests {
         assert_eq!(shown, refresh(3));
         let late = refresh(3).at + Duration::from_nanos(1);
         assert_eq!(timing.present(late, refresh(3), refresh(0)), refresh(4));
+    }
+
+    /// A screen whose refreshes begin elsewhere than thought: they are counted from what it told, and keep their numbers.
+    #[test]
+    fn a_refresh_told_moves_the_boundaries_and_keeps_their_numbers() {
+        let mode = Mode::new(1920, 1080, 100.0).expect("a valid mode");
+        let ms = Duration::from_millis;
+        let start = Duration::from_secs(10);
+        let mut timing = Timing::new(&mode, start, 0);
+        // Promised at 30 ms, it showed 3 ms later.
+        assert_eq!(timing.learn(start + ms(33), 3), at(3, start + ms(33)));
+        let next = timing.reachable(start + ms(34), at(3, start + ms(33)), false);
+        assert_eq!(next, at(4, start + ms(43)));
+        // Two refreshes late, then told a little before its boundary, after many that nobody asked of.
+        assert_eq!(timing.learn(start + ms(63), 4), at(6, start + ms(63)));
+        assert_eq!(
+            timing.learn(start + ms(1_062), 106),
+            at(106, start + ms(1_062))
+        );
+        // Never one before the promised, whatever the clocks say.
+        assert_eq!(
+            timing.learn(start + ms(1_066), 107),
+            at(107, start + ms(1_066))
+        );
+        let next = timing.reachable(start + ms(1_066), at(107, start + ms(1_066)), false);
+        assert_eq!(next, at(108, start + ms(1_076)));
     }
 }

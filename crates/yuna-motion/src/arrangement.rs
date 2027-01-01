@@ -14,7 +14,7 @@ use yuna_layout::{Layout, Placed};
 use yuna_types::{OutputId, Rect, SeatId, WindowId, WorkspaceId};
 
 use crate::{CurveParams, Easing, SpringParams};
-use output::OutputMotion;
+use output::{OutputMotion, Working};
 
 /// How each motion of an arrangement moves
 /// ([ADR-0055](../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
@@ -115,7 +115,17 @@ impl Change {
 #[derive(Debug, Clone)]
 pub struct Motion {
     settings: Settings,
-    outputs: FxHashMap<OutputId, OutputMotion>,
+    outputs: FxHashMap<OutputId, Updates>,
+    /// The memory an update works in.
+    working: Working,
+}
+
+/// An output's motion since the last update, and the one before it, whose memory the next update
+/// takes.
+#[derive(Debug, Clone)]
+struct Updates {
+    last: OutputMotion,
+    before: Option<OutputMotion>,
 }
 
 impl Motion {
@@ -124,6 +134,7 @@ impl Motion {
         Motion {
             settings,
             outputs: FxHashMap::default(),
+            working: Working::default(),
         }
     }
 
@@ -132,7 +143,7 @@ impl Motion {
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
         for output in self.outputs.values_mut() {
-            output.settle();
+            output.last.settle();
         }
     }
 
@@ -148,23 +159,38 @@ impl Motion {
         if cfg!(feature = "parity-canary") && matches!(change, Change::Animated) {
             parity_canary();
         }
-        let mut previous = std::mem::take(&mut self.outputs);
-        for seat in layout.seats() {
-            let animate = !self.settings.off && change.animates(seat);
-            for output in layout.outputs(seat).unwrap_or_default() {
-                let motion = OutputMotion::update(
-                    previous.remove(&output),
-                    layout,
-                    output,
-                    now,
-                    animate,
-                    &self.settings,
-                );
-                if let Some(motion) = motion {
-                    self.outputs.insert(output, motion);
-                }
+        let Motion {
+            settings,
+            outputs,
+            working,
+        } = self;
+        for (seat, output) in layout.every_output() {
+            let animate = !settings.off && change.animates(seat);
+            let mut updates = outputs.get_mut(&output);
+            let old = updates.as_mut().and_then(|updates| updates.before.take());
+            let previous = updates.as_ref().map(|updates| &updates.last);
+            let Some(next) = OutputMotion::update(
+                (previous, old),
+                layout,
+                output,
+                now,
+                animate,
+                settings,
+                working,
+            ) else {
+                continue;
+            };
+            if let Some(updates) = updates {
+                updates.before = Some(std::mem::replace(&mut updates.last, next));
+            } else {
+                let first = Updates {
+                    last: next,
+                    before: None,
+                };
+                outputs.insert(output, first);
             }
         }
+        outputs.retain(|&output, _| layout.seat_of_output(output).is_some());
     }
 
     /// What `output` draws at `at`, bottom to top; empty for an output the last update did not
@@ -187,24 +213,33 @@ impl Motion {
     pub fn frame_into(&self, output: OutputId, at: Duration, frame: &mut Frame) {
         frame.windows.clear();
         if let Some(motion) = self.outputs.get(&output) {
-            motion.frame(at, &mut frame.windows);
+            motion.last.frame(at, &mut frame.windows);
         }
     }
 
     /// When the motions of `output` end: from then on its frame is the arrangement and nothing
     /// more moves. `None` when it is at rest at `at`, and for an unknown output.
     pub fn end(&self, output: OutputId, at: Duration) -> Option<Duration> {
-        self.outputs.get(&output)?.end(at)
+        self.outputs.get(&output)?.last.end(at)
     }
 
     /// The windows `output` tells they are visible at `at`, by id, in increasing order
     /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)):
     /// those whose place overlaps it, and while its motions run, every window told since they
     /// began that it still draws. Empty for an unknown output.
-    pub fn told_visible(&self, output: OutputId, at: Duration) -> Vec<WindowId> {
+    pub fn told_visible(&self, output: OutputId, at: Duration) -> &[WindowId] {
         self.outputs
             .get(&output)
-            .map_or_else(Vec::new, |motion| motion.told_visible(at).to_vec())
+            .map_or(&[], |motion| motion.last.told_visible(at))
+    }
+
+    /// What the layout arranged on `output` at the last update, as [`Layout::arrange`] gave it: a
+    /// caller that follows the arrangement reads it here, not a second time from the layout. Empty
+    /// for an unknown output.
+    pub fn arranged(&self, output: OutputId) -> &[Placed] {
+        self.outputs
+            .get(&output)
+            .map_or(&[], |motion| motion.last.arranged())
     }
 }
 

@@ -636,26 +636,16 @@ fn workspace_kinds(events: &[Event]) -> Vec<&'static str> {
         .collect()
 }
 
-/// What the builds of events read of the workspaces since watching began: the workspaces
-/// (`Compositor::workspaces_described_for_events`), and the window ids copied from them
-/// (`Compositor::workspace_window_ids_copied_for_events`).
-fn workspaces_read(compositor: &Compositor) -> (u64, u64) {
-    (
-        compositor.workspaces_described_for_events(),
-        compositor.workspace_window_ids_copied_for_events(),
-    )
-}
-
 /// 200 named workspaces beside the owner's unnamed one, which holds a window, each told added by
 /// the first build of events. Then what changes no workspace, each step built alone: a title,
 /// an arrangement that moves nothing, the window's client making it fullscreen and not, a
 /// second window opened on the workspace shown, the focus moved, a window moved along its strip,
 /// floated and tiled, made fullscreen and not by commands, the output given another mode, and
-/// the second window closed on the workspace shown. Each build reads no workspace and copies no
-/// window id, as the compositor counts them: a build reads the workspaces only once one may have
-/// changed, never at every change of the layout, command or window opened or closed (ADR-0153,
-/// ADR-0182). A command that adds one, and one that shows another, read every workspace once,
-/// copying the window's id once, and tell what changed alone.
+/// the second window closed on the workspace shown. Each build reads no workspace, as the
+/// compositor counts them (`Compositor::workspaces_described_for_events`): a build reads the
+/// workspaces only once one may have changed, never at every change of the layout, command or
+/// window opened or closed (ADR-0153, ADR-0182). A command that adds one, and one that shows
+/// another, read every workspace once, and tell what changed alone.
 #[test]
 fn a_build_of_events_reads_the_workspaces_once_one_may_have_changed_alone() {
     const NAMED: usize = 200;
@@ -675,11 +665,11 @@ fn a_build_of_events_reads_the_workspaces_once_one_may_have_changed_alone() {
     compositor.watch_events();
     let told = compositor.take_events();
     assert_eq!(workspace_kinds(&told), vec!["added"; NAMED + 1]);
-    assert_eq!(workspaces_read(&compositor), (listed, 1));
+    assert_eq!(compositor.workspaces_described_for_events(), listed);
 
     // Each step's build, with what it read of the workspaces, gathered so that a failure shows
     // them all.
-    let mut read = workspaces_read(&compositor);
+    let mut read = compositor.workspaces_described_for_events();
     let mut reads = Vec::new();
     let mut build = |compositor: &mut Compositor, step: &'static str| {
         let told = compositor.take_events();
@@ -688,8 +678,8 @@ fn a_build_of_events_reads_the_workspaces_once_one_may_have_changed_alone() {
             Vec::<&str>::new(),
             "{step}: {told:?}"
         );
-        let now = workspaces_read(compositor);
-        reads.push((step, now.0 - read.0, now.1 - read.1));
+        let now = compositor.workspaces_described_for_events();
+        reads.push((step, now - read));
         read = now;
         told
     };
@@ -787,10 +777,10 @@ fn a_build_of_events_reads_the_workspaces_once_one_may_have_changed_alone() {
             .any(|event| matches!(event, Event::WindowClosed { .. })),
         "{closed:?}"
     );
-    for (step, workspaces, ids) in &reads {
-        eprintln!("{step}: {workspaces} workspaces read, {ids} window ids copied");
+    for (step, workspaces) in &reads {
+        eprintln!("{step}: {workspaces} workspaces read");
     }
-    let none: Vec<_> = reads.iter().map(|&(step, _, _)| (step, 0, 0)).collect();
+    let none: Vec<_> = reads.iter().map(|&(step, _)| (step, 0)).collect();
     assert_eq!(
         reads, none,
         "a build read workspaces while none could have changed"
@@ -804,7 +794,7 @@ fn a_build_of_events_reads_the_workspaces_once_one_may_have_changed_alone() {
         .command(owner(), added)
         .expect("a workspace added");
     assert_eq!(workspace_kinds(&compositor.take_events()), ["added"]);
-    assert_eq!(workspaces_read(&compositor), (2 * listed + 1, 2));
+    assert_eq!(compositor.workspaces_described_for_events(), 2 * listed + 1);
     let shown = Command::FocusWorkspace("w100".to_owned());
     compositor.command(owner(), shown).expect("w100 shown");
     assert_eq!(
@@ -812,31 +802,29 @@ fn a_build_of_events_reads_the_workspaces_once_one_may_have_changed_alone() {
         ["changed", "changed"],
         "the unnamed one hidden, w100 shown"
     );
-    assert_eq!(workspaces_read(&compositor), (3 * listed + 2, 3));
+    assert_eq!(compositor.workspaces_described_for_events(), 3 * listed + 2);
 }
 
 /// What the pages of windows read, between two counts (`Counters`' fields `…_for_pages`): the
-/// windows walked, the window states read from the layout, the windows whose application id or
-/// process a filter read, and the windows described.
-fn page_cost(before: Counters, after: Counters) -> [u64; 4] {
+/// windows walked, the windows whose application id or process a filter read, and the windows
+/// described, whose place and state alone are read from the layout.
+fn page_cost(before: Counters, after: Counters) -> [u64; 3] {
     [
         after.windows_walked_for_pages - before.windows_walked_for_pages,
-        after.window_states_read_for_pages - before.window_states_read_for_pages,
         after.window_facts_read_for_pages - before.window_facts_read_for_pages,
         after.windows_described_for_pages - before.windows_described_for_pages,
     ]
 }
 
-/// Pages among one client's 1,000 windows, its cap, all in one workspace: each reads the
-/// layout's window states once, in one walk of 1,000, never a search of the workspace for each
-/// window it gives, which would read the 1,000 again for each; walks the windows from its cursor
-/// up to the one past a full page, or to the last; and describes its own windows alone (ADR-0183).
+/// Pages among one client's 1,000 windows, its cap, all in one workspace: each walks the windows
+/// from its cursor up to the one past a full page, or to the last, and reads from the layout and
+/// describes its own windows alone (ADR-0183), each window's state held with it.
 /// So for a page of 10 in the middle, one near the end that the last window ends, and one of 128,
 /// MCP's most, near the end; a page filtered by application id reads that fact of each window it
 /// walks, once, and describes its own; the seat's every window, unpaged, is one walk too. As the
 /// compositor counts them (`Compositor::windows_page`).
 #[test]
-fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
+fn a_page_of_windows_costs_its_windows_alone() {
     let count = MAX_WINDOWS_PER_CLIENT;
     let mut compositor = manual_compositor();
     let mut client = Client::connect(&mut compositor);
@@ -871,7 +859,6 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
     assert_eq!(all.len(), count);
     let workspaces: HashSet<_> = all.iter().map(|window| &window.workspace).collect();
     assert_eq!(workspaces.len(), 1, "the windows are in one workspace");
-    let layout_states = count as u64;
 
     // The cursor, the page's size, and the windows `all` gives from to, with whether more follow.
     let pages = [
@@ -889,8 +876,8 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
         let walked = (given.len() + usize::from(more)) as u64;
         assert_eq!(
             cost,
-            [walked, layout_states, 0, given.len() as u64],
-            "a page of {limit} from window {from}: walked, states, facts, described"
+            [walked, 0, given.len() as u64],
+            "a page of {limit} from window {from}: walked, facts, described"
         );
     }
 
@@ -911,7 +898,7 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
     let walked = fourth as u64 + 1;
     assert_eq!(
         cost,
-        [walked, layout_states, walked, 3],
+        [walked, walked, 3],
         "a filtered page reads the application id of each window it walks, up to the fourth \
          that matches, and describes its own"
     );
@@ -920,12 +907,12 @@ fn a_page_of_windows_reads_the_layout_once_and_describes_its_windows_alone() {
     let every = compositor.windows_page(None, usize::MAX, None, None);
     let cost = page_cost(before, compositor.counters());
     assert_eq!(every, (all, false));
-    assert_eq!(cost, [layout_states, layout_states, 0, layout_states]);
+    assert_eq!(cost, [count as u64, 0, count as u64]);
 }
 
 /// The `windows` calls that wait on an agent's seat beside its 100 windows, filtered by an
-/// application id or a process none has, cost each round one walk of the layout's states, and
-/// one read of each window's application id and process, however many calls wait: never a read
+/// application id or a process none has, cost each round one walk of the windows, and one read
+/// of each window's application id and process, however many calls wait: never a read
 /// of every window for each call (ADR-0183). A window that matches answers the calls it matches
 /// at once, the others still waiting.
 #[test]
@@ -992,8 +979,8 @@ fn windows_calls_that_wait_read_each_window_once_a_round() {
         eprintln!("a round with 8 calls waiting among {count} windows: {cost:?} read");
         assert_eq!(
             cost,
-            [count as u64, count as u64, count as u64, 0],
-            "a round's walk, states, facts, descriptions"
+            [count as u64, count as u64, 0],
+            "a round's walk, facts, descriptions"
         );
     }
 

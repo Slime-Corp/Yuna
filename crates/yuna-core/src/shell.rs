@@ -23,8 +23,7 @@
 //! are in `xdg_shell/`, whose changes are applied here ([`State::ask_xdg_shell`]). Popups are in
 //! `popups.rs`; activation requests, in `activation.rs`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ops::Bound;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -37,7 +36,7 @@ use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{DisplayHandle, Resource};
 use yuna_ipc::{Refusal, cut_text};
-use yuna_layout::{MAX_SIZE, OpenOptions, WindowInfo};
+use yuna_layout::{MAX_SIZE, OpenOptions};
 use yuna_motion::Change;
 use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
@@ -83,7 +82,7 @@ pub const MAX_WINDOWS: usize = 10_000;
 #[derive(Debug)]
 pub(crate) struct Toplevel {
     pub shell: Shell,
-    /// Its id in the layout, while it is mapped.
+    /// Its id in the layout, while it is mapped: [`Windows`](crate::windows::Windows) sets it.
     pub window: Option<WindowId>,
     /// Asked before it was mapped, applied when it is.
     pub wants_fullscreen: bool,
@@ -102,7 +101,7 @@ pub(crate) struct Toplevel {
     /// The layout refused to open it: it has a buffer, but no output shows it.
     pub refused: bool,
     /// While no output shows it, hidden or refused, and it waits for frame callbacks, where it
-    /// waits among the hidden windows waiting ([`HiddenFrames`](crate::drawing::frames::HiddenFrames)).
+    /// waits among the hidden windows waiting: [`Windows`](crate::windows::Windows) sets it.
     pub hidden_wait: Option<HiddenWait>,
     /// From its first buffer, which opened it, to the arrangement that places it: its client's
     /// commit of that buffer, the cause of the frame of the output that first shows it, noted
@@ -121,8 +120,9 @@ pub(crate) struct Toplevel {
     /// reaches the layout whatever its size, so that a client that keeps its size is placed by
     /// it again. An `xdg_toplevel`'s alone: an X11 window's record keeps its own.
     pub size_asked: Option<Serial>,
-    /// Whose window it counts as against the cap on windows, while it is mapped.
-    owner: Option<WindowOwner>,
+    /// Whose window it counts as against the cap on windows, while it is mapped:
+    /// [`Windows`](crate::windows::Windows) sets it.
+    pub owner: Option<WindowOwner>,
 }
 
 /// What a window says of itself: its shell, its texts and its client's process, as
@@ -352,8 +352,6 @@ struct OutputsNow(FxHashMap<OutputId, Option<OutputNow>>);
 pub(crate) struct PagesRead {
     /// The windows walked in id order.
     pub walked: u64,
-    /// The window states read from the layout, in its one walk: every window's.
-    pub states: u64,
     /// The windows whose application id or process a page's filters read.
     pub facts: u64,
     /// The windows the pages described: those they give.
@@ -403,6 +401,17 @@ impl FilterFacts {
     }
 }
 
+/// What the surfaces of `tree` cover, from the corner of its root.
+pub(crate) fn bounds_of_tree(tree: &WlSurface) -> Rect {
+    let bounds = bbox_from_surface_tree(tree, (0, 0));
+    Rect {
+        x: f64::from(bounds.loc.x),
+        y: f64::from(bounds.loc.y),
+        w: f64::from(bounds.size.w),
+        h: f64::from(bounds.size.h),
+    }
+}
+
 /// Whether `surface` has a buffer: what a window shows, and maps at.
 pub(crate) fn has_buffer(surface: &WlSurface) -> bool {
     with_renderer_surface_state(surface, |state| state.buffer().is_some()).unwrap_or(false)
@@ -412,7 +421,7 @@ impl State {
     /// A commit in the toplevel whose surface is `root`, `surfaces` those it applied: reads the
     /// window's state once for them all.
     pub(crate) fn toplevel_committed(&mut self, root: &WlSurface, surfaces: &[WlSurface]) {
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
+        let Some(toplevel) = self.windows.get(&id_of(root)) else {
             return;
         };
         let mapped = toplevel.window.is_some();
@@ -432,7 +441,7 @@ impl State {
             (false, false) => {
                 // The initial commit, or one again after the client unmapped its window.
                 let opening = !self.xdg_shell.is_configured(&id);
-                if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+                if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
                     toplevel.refused = false;
                 }
                 self.hidden_window_stops_waiting(root);
@@ -447,7 +456,7 @@ impl State {
     /// The surface of the parent of the toplevel of `surface`, if neither is mapped yet: the toplevel
     /// opens beside its parent only if its parent opened first ([`State::open_options`]).
     pub(crate) fn unmapped_parent_of_unmapped(&self, surface: &WlSurface) -> Option<WlSurface> {
-        let toplevel = self.toplevels.get(&surface.id())?;
+        let toplevel = self.windows.get(&id_of(surface))?;
         if toplevel.window.is_some() {
             return None;
         }
@@ -455,8 +464,8 @@ impl State {
             Shell::Xdg(surface) => self.wl_surface_of(self.xdg_shell.parent(&id_of(surface))?),
             Shell::X11(x11) => self.x11_parent(x11),
         }?;
-        self.toplevels
-            .get(&parent.id())
+        self.windows
+            .get(&id_of(&parent))
             .is_some_and(|parent| parent.window.is_none())
             .then_some(parent)
     }
@@ -480,7 +489,7 @@ impl State {
 
     /// The windows whose client names that of `root` as their parent.
     fn children_named(&self, root: &WlSurface) -> Vec<WlSurface> {
-        let toplevel = self.toplevels.get(&root.id());
+        let toplevel = self.windows.get(&id_of(root));
         match toplevel.map(|it| &it.shell) {
             Some(Shell::Xdg(surface)) => {
                 let surface = id_of(surface);
@@ -494,7 +503,7 @@ impl State {
 
     /// The window of `root` in the layout, and that of the parent that its client names, if each is open.
     fn parent_named(&self, root: &WlSurface) -> Option<(WindowId, Option<WindowId>)> {
-        let toplevel = self.toplevels.get(&root.id())?;
+        let toplevel = self.windows.get(&id_of(root))?;
         let parent = match &toplevel.shell {
             Shell::Xdg(surface) => {
                 let parent = self.xdg_shell.parent(&id_of(surface));
@@ -502,7 +511,7 @@ impl State {
             }
             Shell::X11(x11) => self.x11_parent(x11),
         };
-        let parent = parent.and_then(|parent| self.toplevels.get(&parent.id())?.window);
+        let parent = parent.and_then(|parent| self.windows.get(&id_of(&parent))?.window);
         Some((toplevel.window?, parent))
     }
 
@@ -510,7 +519,7 @@ impl State {
     /// whether its seat opens windows floating, as `seat create`, `--floating` and a test seam set
     /// it (`Compositor::set_seat_opens_floating`).
     fn open_options(&self, root: &WlSurface) -> OpenOptions {
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
+        let Some(toplevel) = self.windows.get(&id_of(root)) else {
             return OpenOptions::default();
         };
         let id = id_of(root);
@@ -518,7 +527,7 @@ impl State {
         let parent = self
             .xdg_shell
             .parent(&id)
-            .and_then(|parent| self.toplevels.get(parent.raw()?))
+            .and_then(|parent| self.windows.get(parent))
             .and_then(|parent| parent.window);
         let floating = self
             .serving
@@ -546,7 +555,7 @@ impl State {
                 tracing::warn!(error = %refusal(error), "no size foretold for a new window; letting it choose");
                 Size::default()
             });
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
+        let Some(toplevel) = self.windows.get(&id_of(root)) else {
             return;
         };
         let states = ToplevelStates {
@@ -568,8 +577,8 @@ impl State {
             return;
         }
         let x11 = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.x11().cloned());
         let (options, geometry) = match x11 {
             Some(x11) => (self.x11_open_options(&x11), Rectangle::default()),
@@ -587,11 +596,11 @@ impl State {
         };
         let limits = (options.min_size, options.max_size);
         let owner = self.owner_of(root);
-        let window = WindowId(self.next_window_id);
+        let window = self.windows.next_id();
         let seat = self.seat_id();
         if let Err(error) = self.layout.open_window(seat, window, options) {
             // Its client may commit many times; the first refusal says it.
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id())
+            if let Some(toplevel) = self.windows.get_mut(&id_of(root))
                 && !std::mem::replace(&mut toplevel.refused, true)
             {
                 tracing::warn!(error = %refusal(error), "the layout refuses a window; it is not shown");
@@ -599,23 +608,15 @@ impl State {
             self.hidden_window_may_wait(root);
             return;
         }
-        self.next_window_id += 1;
+        self.windows.opened(&id_of(root), owner);
         if self.layout.focused(seat) == Some(window) {
             // It takes the keyboard, from a bar clicked to start it too.
             self.layer_shell.clear_on_demand_focus();
         }
-        self.windows.insert(window, root.id());
-        self.window_ids.insert(window);
         self.events.window_opened(window, seat);
-        if let Some(owner) = &owner {
-            *self.window_counts.entry(owner.clone()).or_default() += 1;
-        }
-        self.hidden_window_stops_waiting(root);
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let Some(toplevel) = self.windows.get_mut(&id_of(root)) else {
             return;
         };
-        toplevel.window = Some(window);
-        toplevel.owner = owner;
         toplevel.refused = false;
         toplevel.limits = limits;
         toplevel.geometry = geometry;
@@ -629,7 +630,7 @@ impl State {
         tracing::debug!(window = window.0, "window opened");
         // Those that named it before it was open.
         let children = self.children_named(root).into_iter();
-        let children = children.filter_map(|child| self.toplevels.get(&child.id())?.window);
+        let children = children.filter_map(|child| self.windows.get(&id_of(&child))?.window);
         self.layout
             .set_parent_of_all(children.collect::<Vec<_>>(), window);
         self.mark_window_opened(Change::Animated);
@@ -643,16 +644,14 @@ impl State {
     /// Xwayland, which is one Wayland client for all of its seat's X11 programs (ADR-0067); an
     /// xdg-shell window's is its Wayland client.
     fn window_cap_passed(&self, root: &WlSurface) -> Option<&'static str> {
-        if self.windows.len() >= MAX_WINDOWS {
+        if self.windows.open_count() >= MAX_WINDOWS {
             return Some("the layout holds its most windows");
         }
         // Counted as windows map and close: a window refused tries again at each commit, and
         // thousands of them must not each walk every window.
         let of_client = self
             .owner_of(root)
-            .and_then(|owner| self.window_counts.get(&owner))
-            .copied()
-            .unwrap_or(0);
+            .map_or(0, |owner| self.windows.open_count_of(&owner));
         (of_client >= MAX_WINDOWS_PER_CLIENT).then_some("its client has its most windows")
     }
 
@@ -660,8 +659,8 @@ impl State {
     /// its Wayland client's; none for a surface whose client is gone.
     fn owner_of(&self, root: &WlSurface) -> Option<WindowOwner> {
         let x11 = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.x11().map(X11Toplevel::client));
         match x11 {
             Some(client) => Some(WindowOwner::X11(client)),
@@ -675,7 +674,7 @@ impl State {
     /// not shown, its frame callbacks at the hidden windows' rate. Logged once per client, which
     /// may try many windows: once per X11 client for an X11 window.
     fn refuse_over_cap(&mut self, root: &WlSurface, cap: &str) {
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let Some(toplevel) = self.windows.get_mut(&id_of(root)) else {
             return;
         };
         toplevel.refused = true;
@@ -702,7 +701,7 @@ impl State {
         let geometry = self.window_geometry(root);
         let id = id_of(root);
         let limits = size_limits(self.xdg_shell.size_limits(&id));
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let Some(toplevel) = self.windows.get_mut(&id_of(root)) else {
             return;
         };
         let Some(window) = toplevel.window else {
@@ -746,7 +745,7 @@ impl State {
     /// an initial commit, as xdg-shell says.
     pub(crate) fn unmap(&mut self, root: &WlSurface) {
         self.close(root);
-        if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+        if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
             toplevel.wants_fullscreen = false;
             toplevel.wants_full_width = false;
         }
@@ -755,43 +754,32 @@ impl State {
     /// Takes the toplevel of `root` out of the layout and off its output, and dismisses its
     /// popups.
     pub(crate) fn close(&mut self, root: &WlSurface) {
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let surface = id_of(root);
+        let Some(window) = self.windows.closed(&surface) else {
             return;
         };
-        let Some(window) = toplevel.window.take() else {
+        let Some(toplevel) = self.windows.get_mut(&surface) else {
             return;
         };
         let shown_on = toplevel.shown_on.take();
-        if let Some(owner) = toplevel.owner.take()
-            && let Some(count) = self.window_counts.get_mut(&owner)
-        {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.window_counts.remove(&owner);
-            }
-        }
         toplevel.limits = (Size::default(), Size::default());
         toplevel.geometry = Rectangle::default();
         toplevel.urgent = false;
         toplevel.size_asked = None;
         toplevel.opening = None;
-        self.windows.remove(&window);
-        self.window_ids.remove(&window);
-        // Neither shown nor refused, it gets no callbacks until it opens again.
-        self.hidden_window_stops_waiting(root);
         // Read now, while its toplevel lives, if no build told it opened: the build tells it
         // opened, then closed.
         let facts = self
             .events
             .awaits_opening(window)
-            .then(|| self.toplevels.get(&root.id()).map(|t| self.window_facts(t)))
+            .then(|| self.windows.get(&surface).map(|t| self.window_facts(t)))
             .flatten();
         self.events.window_closed(window, facts, &self.layout);
         if let Some(output) = shown_on {
             self.leave_output(root, output);
         }
         // After `leave_output`, which reaches the popups through their window's tree.
-        self.dismiss_popups_of(&id_of(root), None);
+        self.dismiss_popups_of(&surface, None);
         if let Err(error) = self.layout.close_window(window) {
             tracing::warn!(error = %refusal(error), window = window.0, "closing a window failed");
         }
@@ -803,15 +791,14 @@ impl State {
     /// The toplevel of `root` is gone, or its surface is: its window closes and Yuna forgets it.
     pub(crate) fn toplevel_gone(&mut self, root: &WlSurface) {
         self.close(root);
-        self.hidden_window_stops_waiting(root);
-        self.toplevels.remove(&root.id());
+        self.windows.remove(&id_of(root));
     }
 
     /// Tells a mapped window what an arrangement says of it, `told`: an `xdg_toplevel` its size
     /// and states, an X11 window its rectangle and states (`xwayland/windows.rs`). Each is told
     /// only what changed since it was last told, or what a request of its client is owed.
     pub(crate) fn tell(&mut self, root: &WlSurface, told: Told) {
-        let Some(toplevel) = self.toplevels.get_mut(&root.id()) else {
+        let Some(toplevel) = self.windows.get_mut(&id_of(root)) else {
             return;
         };
         let owed = std::mem::take(&mut toplevel.configure_owed);
@@ -827,7 +814,7 @@ impl State {
                 let sent = self.configure(&surface, told.size, states, owed);
                 let awaits = window.is_some_and(|window| self.layout.awaits_commit(window));
                 if let (Some(serial), Some(_), true) = (sent, told.size, awaits)
-                    && let Some(toplevel) = self.toplevels.get_mut(&root.id())
+                    && let Some(toplevel) = self.windows.get_mut(&id_of(root))
                     && toplevel.size_asked.is_none()
                 {
                     toplevel.size_asked = Some(serial);
@@ -893,8 +880,7 @@ impl State {
     pub(crate) fn close_window(&mut self, window: WindowId) -> Result<(), Refusal> {
         let toplevel = self
             .windows
-            .get(&window)
-            .and_then(|surface| self.toplevels.get(surface))
+            .of(window)
             .ok_or(Refusal::UnknownWindow(window))?;
         match &toplevel.shell {
             Shell::Xdg(surface) => {
@@ -923,7 +909,7 @@ impl State {
             .backend_handle()
             .object_for_protocol_id(client.clone(), WlSurface::interface(), surface)
             .ok()?;
-        self.toplevels.get(&object)?.window
+        self.windows.get(&ObjectId::from_raw(object))?.window
     }
 
     /// Moves floating `window` to (`x`, `y`), logical units from its output's top-left corner,
@@ -988,18 +974,12 @@ impl State {
     pub(crate) fn describe_windows(&self) -> Vec<WindowDescription> {
         let now = self.clock.now();
         let mut outputs = OutputsNow::default();
-        // Every window's state in one walk of the layout, not one search of a workspace's
-        // windows each.
-        let mut states: FxHashMap<WindowId, WindowInfo> =
-            self.layout.window_states().into_iter().collect();
         // The ids in order are the order windows opened in.
-        self.window_ids
-            .iter()
-            .filter_map(|&window| {
-                let toplevel = self.toplevel_of_window(window)?;
-                let info = states.remove(&window)?;
-                let facts = self.window_facts(toplevel);
-                Some(self.describe_window(window, toplevel, facts, info, &mut outputs, now))
+        self.windows
+            .open()
+            .filter_map(|window| {
+                let facts = self.window_facts(self.windows.of(window)?);
+                self.describe_window(window, facts, &mut outputs, now)
             })
             .collect()
     }
@@ -1007,8 +987,7 @@ impl State {
     /// The pages `asks` ask for (`Compositor::windows_pages`), in their order, each window
     /// described as [`State::describe_windows`] describes it, and what the walk read for them.
     ///
-    /// One walk serves every page. The layout's window states are read once, every window's
-    /// (`Layout::window_states`), never a search of a workspace's windows for each window. The
+    /// One walk serves every page. The
     /// windows are walked in id order from the lowest cursor, until each page is full and has
     /// met one more window that it takes, or none is left: a page knows whether more windows
     /// match after it without describing them. A window's application id and process are read
@@ -1022,32 +1001,25 @@ impl State {
         if asks.is_empty() {
             return (Vec::new(), read);
         }
-        let states: FxHashMap<WindowId, WindowInfo> =
-            self.layout.window_states().into_iter().collect();
-        read.states = states.len() as u64;
         let mut listed: Vec<Vec<WindowId>> = vec![Vec::new(); asks.len()];
         let mut more = vec![false; asks.len()];
         let mut open = asks.len();
         // `None`, a page from the first window, is the lowest cursor.
         let from = asks.iter().map(|ask| ask.after).min().flatten();
-        let walk = self.window_ids.range((
-            from.map_or(Bound::Unbounded, Bound::Excluded),
-            Bound::Unbounded,
-        ));
-        for &window in walk {
+        for window in self.windows.open_after(from) {
             if open == 0 {
                 break;
             }
             read.walked += 1;
-            let (Some(info), Some(toplevel)) =
-                (states.get(&window), self.toplevel_of_window(window))
+            let (Some(seat), Some(toplevel)) =
+                (self.layout.seat_of_window(window), self.windows.of(window))
             else {
                 continue;
             };
             let mut facts = FilterFacts::default();
             for (index, ask) in asks.iter().enumerate() {
                 let looking = !more[index]
-                    && ask.seat == info.seat
+                    && ask.seat == seat
                     && ask.after.is_none_or(|after| window > after);
                 if !looking || !facts.pass(self, toplevel, ask) {
                     continue;
@@ -1070,11 +1042,8 @@ impl State {
                 let windows: Vec<WindowDescription> = listed
                     .into_iter()
                     .filter_map(|window| {
-                        let toplevel = self.toplevel_of_window(window)?;
-                        // Cloned: two pages may give the same window.
-                        let info = states.get(&window)?.clone();
-                        let facts = self.window_facts(toplevel);
-                        Some(self.describe_window(window, toplevel, facts, info, &mut outputs, now))
+                        let facts = self.window_facts(self.windows.of(window)?);
+                        self.describe_window(window, facts, &mut outputs, now)
                     })
                     .collect();
                 read.described += windows.len() as u64;
@@ -1087,10 +1056,10 @@ impl State {
     /// The frames of the seat's windows ([`Compositor::window_frames`](crate::Compositor::window_frames)).
     pub(crate) fn describe_window_frames(&self) -> Vec<WindowFrame> {
         let seat = self.seat_id();
-        self.window_ids
-            .iter()
-            .filter(|&&window| self.layout.seat_of_window(window) == Some(seat))
-            .filter_map(|&window| self.window_frame(window, self.toplevel_of_window(window)?))
+        self.windows
+            .open()
+            .filter(|&window| self.layout.seat_of_window(window) == Some(seat))
+            .filter_map(|window| self.window_frame(window, self.windows.of(window)?))
             .collect()
     }
 
@@ -1128,25 +1097,22 @@ impl State {
         })
     }
 
-    /// The record of `window`, one the layout holds.
-    fn toplevel_of_window(&self, window: WindowId) -> Option<&Toplevel> {
-        self.toplevels.get(self.windows.get(&window)?)
-    }
-
-    /// `window`, whose record is `toplevel`, as it says of itself (`facts`) and as the layout
-    /// holds it (`info`): where its output's frame draws it at `now`, and its place there, that
-    /// output read from `outputs`, and into it the first time. Its workspace's id is read from
-    /// the layout's record of it (`Layout::window_place`), at a cost that grows with its seat's
-    /// workspaces, never with their windows; its texts are cut as its events cut them.
+    /// `window` as it says of itself (`facts`) and as the layout holds it: where its output's
+    /// frame draws it at `now`, and its place there, that output read from `outputs`, and into it
+    /// the first time. The layout finds it at a cost that grows with its seat's workspaces, never
+    /// with their windows (`Layout::window_place`); its texts are cut as its events cut them. None
+    /// for a window that the layout does not hold.
     fn describe_window(
         &self,
         window: WindowId,
-        toplevel: &Toplevel,
         facts: WindowFacts,
-        info: WindowInfo,
         outputs: &mut OutputsNow,
         now: Duration,
-    ) -> WindowDescription {
+    ) -> Option<WindowDescription> {
+        let toplevel = self.windows.of(window)?;
+        let held = self.layout.window_place(window)?;
+        let state = self.layout.window_state(window)?;
+        let workspace = self.layout.workspace_name(held.workspace);
         let WindowFacts {
             shell,
             app_id,
@@ -1154,33 +1120,30 @@ impl State {
             pid,
         } = facts;
         // A minimised window is on no output, before the arrangement that tells it so.
-        let shown_on = toplevel.shown_on.filter(|_| !info.minimised);
+        let shown_on = toplevel.shown_on.filter(|_| !state.minimised);
         let on_output = shown_on.and_then(|output| self.output_now(output, outputs, now));
         let rect = on_output.and_then(|output| output.drawn.get(&window).copied());
         let place = on_output.and_then(|output| output.places.get(&window).copied());
         let motion_ends = on_output.and_then(|output| output.motion_ends);
-        WindowDescription {
+        Some(WindowDescription {
             id: window,
             shell,
             app_id: app_id.map(cut_in_place),
             title: title.map(cut_in_place),
             pid,
-            seat: info.seat,
+            seat: held.seat,
             output: shown_on,
-            workspace_id: self
-                .layout
-                .window_place(window)
-                .map(|place| place.workspace),
-            workspace: info.workspace.map(cut_in_place),
+            workspace_id: Some(held.workspace),
+            workspace: workspace.map(|name| cut_text(name).to_owned()),
             rect,
             place,
             motion_ends,
-            focused: self.layout.focused(info.seat) == Some(window),
-            floating: info.floating,
-            fullscreen: info.fullscreen,
-            minimised: info.minimised,
+            focused: self.layout.focused(held.seat) == Some(window),
+            floating: state.floating,
+            fullscreen: state.fullscreen,
+            minimised: state.minimised,
             unresponsive: toplevel.x11().is_some_and(|x11| self.x11_unresponsive(x11)),
-        }
+        })
     }
 
     /// Output `id` at `now`, as hit tests read it, from `outputs`, read into it the first time:
@@ -1272,12 +1235,12 @@ impl State {
     }
 
     fn window_of(&self, surface: &WlSurface) -> Option<WindowId> {
-        self.toplevels.get(&surface.id())?.window
+        self.windows.get(&id_of(surface))?.window
     }
 
     /// Whether the client of `window` said it is a modal dialog, and has not taken it back.
     pub(crate) fn is_modal(&self, window: WindowId) -> bool {
-        let toplevel = self.toplevel_of_window(window);
+        let toplevel = self.windows.of(window);
         toplevel.is_some_and(|it| self.xdg_shell.is_modal(&id_of(it.wl_surface())))
     }
 
@@ -1286,14 +1249,13 @@ impl State {
     /// configure it has. Before it is mapped, the window will open so, and a configure says it
     /// if the first one is past.
     fn request_fullscreen(&mut self, root: &WlSurface, fullscreen: bool) {
-        let result = self.window_of(root).map(|window| {
-            self.events.window_state_changed(window);
-            (window, self.layout.set_fullscreen(window, fullscreen))
-        });
+        let result = self
+            .window_of(root)
+            .map(|window| (window, self.layout.set_fullscreen(window, fullscreen)));
         match result {
             Some((window, outcome)) => self.answer_request(root, window, outcome),
             None => {
-                if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+                if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
                     toplevel.wants_fullscreen = fullscreen;
                 }
                 self.answer_before_mapping(root);
@@ -1309,7 +1271,7 @@ impl State {
         match result {
             Some((window, outcome)) => self.answer_request(root, window, outcome),
             None => {
-                if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+                if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
                     toplevel.wants_full_width = full_width;
                 }
                 self.answer_before_mapping(root);
@@ -1324,15 +1286,15 @@ impl State {
     pub(crate) fn request_minimise(&mut self, root: &WlSurface) {
         // A window whose first image is not drawn yet opens now.
         let unmapped = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .is_some_and(|toplevel| toplevel.window.is_none());
         if unmapped {
             self.apply_waiting(root);
         }
         let Some(window) = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.window)
         else {
             tracing::debug!("minimising a window not mapped is ignored");
@@ -1356,13 +1318,11 @@ impl State {
             return Ok(());
         }
         self.layout.minimise(window).map_err(refusal)?;
-        self.events.window_state_changed(window);
         // It waits for nothing from now on, not even until the arrangement. A window the layout
         // holds with no client (a test seam) has nothing to wait for.
         let root = self
             .windows
-            .get(&window)
-            .and_then(|surface| self.toplevels.get(surface))
+            .of(window)
             .map(|toplevel| toplevel.wl_surface().clone());
         if let Some(root) = root {
             self.hidden_window_stops_waiting(&root);
@@ -1388,11 +1348,7 @@ impl State {
         self.layout
             .set_floating_size(window, size)
             .map_err(refusal)?;
-        if let Some(toplevel) = self
-            .windows
-            .get(&window)
-            .and_then(|surface| self.toplevels.get_mut(surface))
-        {
+        if let Some(toplevel) = self.windows.of_mut(window) {
             toplevel.configure_owed = true;
         }
         self.mark_layout_changed(Change::Animated);
@@ -1409,14 +1365,14 @@ impl State {
     ) {
         match outcome {
             Ok(()) => {
-                if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+                if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
                     toplevel.configure_owed = true;
                 }
                 self.mark_layout_changed(Change::Animated);
             }
             Err(error) => {
                 tracing::debug!(error = %refusal(error), window = window.0, "a request is refused");
-                let Some(toplevel) = self.toplevels.get(&root.id()) else {
+                let Some(toplevel) = self.windows.get(&id_of(root)) else {
                     return;
                 };
                 match &toplevel.shell {
@@ -1441,7 +1397,7 @@ impl State {
 
     /// Checks that the layout and the shell agree, for tests: each window Yuna gave an id holds
     /// it in the layout exactly while a live toplevel holds it, and the ids in order
-    /// (`State::window_ids`) are those windows' alone; each output's workspaces hold
+    /// (`Windows::open`) are those windows' alone; each output's workspaces hold
     /// only such windows; each toplevel Yuna keeps is alive and belongs to a client the display
     /// still serves; a toplevel with a window has a buffer the layout did not refuse, and a
     /// configured toplevel, or an X11 window X11 maps, with such a buffer has a window; the windows
@@ -1456,32 +1412,14 @@ impl State {
             .with_all_clients(|client| {
                 served.insert(client);
             });
-        for (&window, surface) in &self.windows {
-            let toplevel = self
-                .toplevels
-                .get(surface)
-                .ok_or_else(|| format!("window {} has no toplevel", window.0))?;
-            if toplevel.window != Some(window) {
-                return Err(format!(
-                    "window {}'s toplevel holds {:?}",
-                    window.0, toplevel.window
-                ));
-            }
+        self.windows.check()?;
+        for window in self.windows.open() {
             if self.layout.seat_of_window(window).is_none() {
                 return Err(format!("window {} is not in the layout", window.0));
             }
-            if !self.window_ids.contains(&window) {
-                return Err(format!("window {} is not among the ids in order", window.0));
-            }
         }
-        if self.window_ids.len() != self.windows.len() {
-            return Err(format!(
-                "{} ids in order for {} windows",
-                self.window_ids.len(),
-                self.windows.len()
-            ));
-        }
-        for (surface, toplevel) in &self.toplevels {
+        for toplevel in self.windows.all() {
+            let surface = toplevel.wl_surface().id();
             let alive = match &toplevel.shell {
                 Shell::Xdg(root) => root.is_alive() && self.xdg_shell.is_toplevel(&id_of(root)),
                 Shell::X11(x11) => x11.surface.is_alive(),
@@ -1494,11 +1432,6 @@ impl State {
                 return Err(format!(
                     "the toplevel of {surface} belongs to a client the display ended"
                 ));
-            }
-            if let Some(window) = toplevel.window
-                && self.windows.get(&window) != Some(surface)
-            {
-                return Err(format!("{surface}'s window {} is not recorded", window.0));
             }
             // A toplevel made on a surface that kept the buffer of an earlier role object has
             // that buffer before its first configure: its client is ended at its next commit. An X11
@@ -1518,24 +1451,11 @@ impl State {
                 ));
             }
         }
-        // The counts the caps read are the windows each client has mapped.
-        let mut counted: HashMap<WindowOwner, usize> = HashMap::new();
-        for toplevel in self.toplevels.values() {
-            if let (Some(_), Some(owner)) = (toplevel.window, &toplevel.owner) {
-                *counted.entry(owner.clone()).or_default() += 1;
-            }
-        }
-        if counted != self.window_counts {
-            return Err(format!(
-                "the windows counted per client, {:?}, are not those mapped, {counted:?}",
-                self.window_counts
-            ));
-        }
-        let waiting = self
-            .toplevels
-            .values()
-            .filter_map(|toplevel| Some((toplevel, toplevel.hidden_wait?)));
-        if let Some((toplevel, _)) = waiting.clone().find(|(toplevel, _)| !toplevel.is_unseen()) {
+        let mut waiting = self
+            .windows
+            .all()
+            .filter(|toplevel| toplevel.hidden_wait.is_some());
+        if let Some(toplevel) = waiting.clone().find(|toplevel| !toplevel.is_unseen()) {
             return Err(format!(
                 "{} counts among the hidden windows waiting, but it is shown on {:?}, its window \
                  is {:?}, refused: {}",
@@ -1546,26 +1466,17 @@ impl State {
             ));
         }
         // A minimised window gets no frame callback (ADR-0168).
-        if let Some((toplevel, _)) = waiting
-            .clone()
-            .find(|(toplevel, _)| self.is_minimised(toplevel.wl_surface()))
-        {
+        if let Some(toplevel) = waiting.find(|toplevel| self.is_minimised(toplevel.wl_surface())) {
             return Err(format!(
                 "{} counts among the hidden windows waiting, but it is minimised",
                 toplevel.wl_surface().id()
             ));
         }
-        if !self.hidden_frames.holds(waiting.map(|(_, wait)| wait)) {
-            return Err(
-                "the hidden windows counted waiting are not the toplevels that hold a wait"
-                    .to_owned(),
-            );
-        }
         // Nothing else sends a hidden window's frame callbacks: one not counted waits for ever,
         // unless it is minimised, which waits for nothing. A mapped window's commit while an
         // arrangement waits leaves it to the arrangement, which comes while an output is left.
         let arrangement_comes = self.layout_dirty && !self.outputs.is_empty();
-        if let Some(toplevel) = self.toplevels.values().find(|toplevel| {
+        if let Some(toplevel) = self.windows.all().find(|toplevel| {
             toplevel.is_unseen()
                 && (toplevel.refused || !arrangement_comes)
                 && toplevel.hidden_wait.is_none()
@@ -1578,7 +1489,7 @@ impl State {
             ));
         }
         self.x11.check_menus()?;
-        let given = (1..self.next_window_id).map(WindowId);
+        let given = (1..self.windows.next_id().0).map(WindowId);
         let listed = self
             .outputs
             .iter()
@@ -1586,7 +1497,7 @@ impl State {
             .flatten()
             .flat_map(|workspace| workspace.windows);
         for window in given.chain(listed) {
-            if self.layout.seat_of_window(window).is_some() && !self.windows.contains_key(&window) {
+            if self.layout.seat_of_window(window).is_some() && self.windows.of(window).is_none() {
                 return Err(format!(
                     "the layout holds window {}, which no toplevel has",
                     window.0
@@ -1635,8 +1546,8 @@ impl State {
                     // It has none, or this one.
                     let _ = give_role(&surface, TOPLEVEL_ROLE);
                     // The configure waits for the initial commit, where the client's limits are known.
-                    let toplevel = Toplevel::new(Shell::Xdg(surface.clone()));
-                    self.toplevels.insert(surface.id(), toplevel);
+                    let made = || Toplevel::new(Shell::Xdg(surface.clone()));
+                    self.windows.insert(id_of(&surface), made);
                 }
             }
             XdgShellChange::PopupMade { surface } => {
@@ -1650,7 +1561,7 @@ impl State {
             }
             XdgShellChange::ConfigureToplevel(configure) => self.send_configure(&configure),
             XdgShellChange::ConfigureOwed { surface } => {
-                let toplevel = surface.raw().and_then(|it| self.toplevels.get_mut(it));
+                let toplevel = self.windows.get_mut(&surface);
                 let Some(toplevel) = toplevel else {
                     return;
                 };
@@ -1665,7 +1576,7 @@ impl State {
             // They are read where windows are described; this marks that they may have changed. A window
             // not yet mapped is read as it opens.
             XdgShellChange::TextsChanged { surface } => {
-                let toplevel = surface.raw().and_then(|it| self.toplevels.get(it));
+                let toplevel = self.windows.get(&surface);
                 if let Some(window) = toplevel.and_then(|toplevel| toplevel.window) {
                     self.events.window_texts_changed(window);
                 }
@@ -1748,8 +1659,8 @@ impl XdgShellDispatch for State {
     }
 
     fn toplevel_destroyed(&mut self, object: &ObjectId) {
-        let surface = self.xdg_shell.surface_of(object).and_then(ObjectId::raw);
-        let toplevel = surface.and_then(|surface| self.toplevels.get(surface));
+        let surface = self.xdg_shell.surface_of(object);
+        let toplevel = surface.and_then(|surface| self.windows.get(surface));
         let Some(root) = toplevel.map(|toplevel| toplevel.wl_surface().clone()) else {
             return;
         };

@@ -30,7 +30,7 @@ pub(super) struct Switch {
 
 /// A workspace of a switch's stack, on its row.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Stacked {
+pub(super) struct Stacked {
     workspace: WorkspaceId,
     /// How many output heights down the workspace sits: 0 for the first of a new switch, below 0
     /// for one a retarget put above it.
@@ -57,29 +57,30 @@ impl Switch {
     /// output. A switch drawn drops the workspaces gone from the output, takes the newly shown
     /// workspace into its stack, and slides on toward it from where it is, keeping its velocity.
     /// A switch with nowhere to go ends. `order` is called only when the shown workspace changed
-    /// or a switch is drawn: reading it lists every workspace's windows.
-    pub fn follow(
+    /// or a switch is drawn. Its stack is `memory`, given empty, taken when there is a switch.
+    pub fn follow<'a>(
         drawn: Option<&Switch>,
         was_shown: WorkspaceId,
         shown: WorkspaceId,
-        order: impl FnOnce() -> Vec<WorkspaceId>,
+        order: impl FnOnce() -> &'a [WorkspaceId],
         now: Duration,
         slide: Slide,
+        memory: &mut Vec<Stacked>,
     ) -> Option<Switch> {
         if drawn.is_none() && was_shown == shown {
             return None;
         }
         let order = order();
         match drawn {
-            Some(switch) => switch.restacked(&order, shown, now),
+            Some(switch) => switch.restacked(order, shown, now, memory),
             None if order.contains(&was_shown) => {
-                let stack: Vec<Stacked> = order
+                let stack = order
                     .iter()
                     .filter(|&&workspace| workspace == was_shown || workspace == shown)
                     .zip(0..)
-                    .map(|(&workspace, row)| Stacked { workspace, row })
-                    .collect();
-                let place = |workspace| Some(row_of(&stack, workspace)? as f64 * slide.height);
+                    .map(|(&workspace, row)| Stacked { workspace, row });
+                memory.extend(stack);
+                let place = |workspace| Some(row_of(memory, workspace)? as f64 * slide.height);
                 let position = Spring::new(
                     slide.params,
                     place(was_shown)?,
@@ -89,7 +90,7 @@ impl Switch {
                     slide.tolerance,
                 );
                 Some(Switch {
-                    stack,
+                    stack: std::mem::take(memory),
                     position,
                     height: slide.height,
                 })
@@ -111,28 +112,31 @@ impl Switch {
         order: &[WorkspaceId],
         shown: WorkspaceId,
         now: Duration,
+        stack: &mut Vec<Stacked>,
     ) -> Option<Switch> {
-        let mut stack: Vec<Stacked> = self
-            .stack
-            .iter()
-            .copied()
-            .filter(|stacked| order.contains(&stacked.workspace))
-            .collect();
-        if row_of(&stack, shown).is_none() {
+        let kept = self.stack.iter();
+        stack.extend(kept.filter(|stacked| order.contains(&stacked.workspace)));
+        if row_of(stack, shown).is_none() {
             let view = self.position.value(now) / self.height;
-            insert(&mut stack, order, shown, view)?;
+            insert(stack, order, shown, view)?;
         }
-        let target = row_of(&stack, shown)? as f64 * self.height;
+        let target = row_of(stack, shown)? as f64 * self.height;
         let position = if self.position.target() == target {
             self.position
         } else {
             self.position.retarget(now, target)
         };
         Some(Switch {
-            stack,
+            stack: std::mem::take(stack),
             position,
             height: self.height,
         })
+    }
+
+    /// Its stack's memory, emptied.
+    pub fn into_stack(mut self) -> Vec<Stacked> {
+        self.stack.clear();
+        self.stack
     }
 
     /// The workspaces involved, in the output's order.

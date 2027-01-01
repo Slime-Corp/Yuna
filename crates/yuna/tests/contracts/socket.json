@@ -537,6 +537,12 @@
     },
     {
       "refused": {
+        "reason": "outputs_are_monitors",
+        "message": "the outputs are the monitors plugged in: none is added nor removed by a command"
+      }
+    },
+    {
+      "refused": {
         "reason": "output_refused_by_layout",
         "layout": {
           "reason": "invalid_value",

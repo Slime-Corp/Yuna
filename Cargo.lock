@@ -954,9 +954,11 @@ dependencies = [
  "yuna-headless",
  "yuna-input",
  "yuna-ipc",
+ "yuna-kms",
  "yuna-layout",
  "yuna-mcp",
  "yuna-motion",
+ "yuna-output",
  "yuna-process",
  "yuna-socket",
  "yuna-types",
@@ -1039,6 +1041,7 @@ dependencies = [
 name = "yuna-headless"
 version = "0.1.0"
 dependencies = [
+ "yuna-kms",
  "yuna-output",
  "yuna-types",
 ]
@@ -1065,8 +1068,13 @@ dependencies = [
 name = "yuna-kms"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "proptest",
  "rustix",
+ "tracing",
+ "tracing-subscriber",
+ "yuna-output",
+ "yuna-types",
 ]
 
 [[package]]

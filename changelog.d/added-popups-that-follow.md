@@ -1,0 +1,2 @@
+- A menu whose program asks it (`xdg_positioner.set_reactive`) is placed again as its window moves, so that it stays on the screen.
+- A menu that goes past the edge of its screen shows on the one beside, an X11 menu too. It was cut at the edge.

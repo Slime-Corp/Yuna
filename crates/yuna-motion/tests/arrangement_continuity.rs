@@ -668,7 +668,7 @@ fn windows_fading_out_are_told_visible_until_their_fade_ends() {
     rig.op(|l| l.toggle_special(SEAT, "s"));
     rig.animated();
     let hidden = rig.now;
-    let during = rig.motion.told_visible(OUTPUT, hidden + ms(100));
+    let during = rig.motion.told_visible(OUTPUT, hidden + ms(100)).to_vec();
     assert_eq!(during, [w(1), w(5)]);
     let after = rig.motion.told_visible(OUTPUT, hidden + ms(250));
     assert_eq!(after, [w(1)]);

@@ -29,7 +29,7 @@ use capture::{CaptureTicket, PendingCapture, WatchedFrame};
 use captures_out::{CapturesOut, ClientEnd};
 use changes::{Watch, Watches};
 use flights::FramesOut;
-use frames::{FrameLists, UnshownFrames};
+use frames::{FrameLists, Telling, UnshownFrames};
 use named_cursors::NamedCursors;
 use recovery::Recovery;
 use render::{Device, Target};
@@ -67,6 +67,8 @@ pub(crate) struct Drawing {
     /// The surfaces of no window that no output shows, the lock's and those of X11 windows that Yuna never
     /// shows, waiting to be called back (`frames.rs`).
     unshown_frames: UnshownFrames,
+    /// What the windows are looked up in after an arrangement (`frames.rs`).
+    telling: Telling,
     /// The frames the GPU draws, beside those their outputs hold (`flights.rs`).
     frames_out: FramesOut,
     /// What was tried since the last frame drawn, of what failed (`recovery.rs`).
@@ -88,6 +90,7 @@ impl Drawing {
             scene_feed: None,
             frame_lists: FrameLists::default(),
             unshown_frames: UnshownFrames::default(),
+            telling: Telling::default(),
             frames_out: FramesOut::new(),
             recovery: Recovery::new(device.clone()),
             video_pipelines: VideoPipelines::default(),

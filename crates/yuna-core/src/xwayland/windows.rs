@@ -45,7 +45,7 @@
 //!
 //! [`X11Windows`] holds every Xwayland's windows as their manager described them; which surface
 //! each is drawn into is a `Pairing`'s, plain Rust whose every order is tested alone. A managed
-//! window paired with its surface has its record in [`State::toplevels`], [`Shell::X11`], beside
+//! window paired with its surface has its record in [`State::windows`], [`Shell::X11`], beside
 //! xdg-shell's. Commands wait in an outbox until the round's end, when the compositor passes them
 //! to each manager (`Compositor::flush`): Yuna's state never holds a manager, whose life is
 //! Xwayland's (`mod.rs`).
@@ -69,7 +69,7 @@ use crate::activation::TokenOrigin;
 use crate::command::refusal;
 use crate::drawing::render::{x11_buffer_size, x11_surface_size};
 use crate::output::OutputState;
-use crate::shell::{Shell, Told, Toplevel, has_buffer};
+use crate::shell::{Shell, Told, Toplevel, has_buffer, id_of};
 use crate::state::State;
 use yuna_types::Selection;
 use yuna_xwm::{Command, ManagerEvent, NetState, StateAction, StateChange};
@@ -196,6 +196,8 @@ pub(super) struct X11Window {
     pub(super) menu: Option<MenuPlace>,
     /// When its surface was last called back while it was a menu no output drew.
     pub(super) menu_frame_sent: Option<Duration>,
+    /// The size of what it last drew, in X11 pixels, while it is a menu: several outputs may show it.
+    pub(super) menu_drawn: Option<(i32, i32)>,
     /// The sync request and the ping it is waited for (`answers.rs`).
     pub(super) waits: Waits,
     /// The activation its `_NET_STARTUP_ID` carried when it asked to be mapped: a token Yuna
@@ -651,8 +653,8 @@ impl State {
         }
         self.x11.outbox.retain(|(of, _)| *of != server);
         let roots: Vec<WlSurface> = self
-            .toplevels
-            .values()
+            .windows
+            .all()
             .filter_map(Toplevel::x11)
             .filter(|x11| x11.server == server)
             .map(|x11| x11.surface.clone())
@@ -717,6 +719,7 @@ impl State {
                             size_asked: false,
                             menu: None,
                             menu_frame_sent: None,
+                            menu_drawn: None,
                             waits: Waits::default(),
                             activation: None,
                         },
@@ -794,9 +797,7 @@ impl State {
             .pairing
             .surface(window)?
             .clone();
-        self.toplevels
-            .contains_key(&surface.id())
-            .then_some(surface)
+        self.windows.contains(&id_of(&surface)).then_some(surface)
     }
 
     /// The surface of the window `x11` is transient for, if Yuna knows it as a window's.
@@ -819,7 +820,7 @@ impl State {
     /// The window `window` is in the layout as, if it is.
     pub(super) fn x11_layout_window(&self, server: u64, window: Window) -> Option<WindowId> {
         let root = self.x11_root(server, window)?;
-        self.toplevels.get(&root.id())?.window
+        self.windows.get(&id_of(&root))?.window
     }
 
     /// Xwayland `server` says `window`'s surface has `serial`: the window is paired with the
@@ -923,7 +924,7 @@ impl State {
         let activation = self
             .x11_window_mut(server, window)
             .and_then(|x11_window| x11_window.activation.take());
-        self.toplevels.entry(surface.id()).or_insert_with(|| {
+        self.windows.insert(id_of(&surface), || {
             let mut toplevel = Toplevel::new(Shell::X11(X11Toplevel {
                 server,
                 window,
@@ -943,7 +944,7 @@ impl State {
 
     /// Opens the X11 window of `root` in the layout if it is mapped, paired and has a buffer.
     fn x11_try_open(&mut self, root: &WlSurface) {
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
+        let Some(toplevel) = self.windows.get(&id_of(root)) else {
             return;
         };
         let Some(x11) = toplevel.x11() else {
@@ -959,8 +960,8 @@ impl State {
     /// whether it asked for fullscreen, the size it committed and the one it was asked.
     pub(crate) fn x11_open_options(&self, x11: &X11Toplevel) -> OpenOptions {
         let fullscreen = self
-            .toplevels
-            .get(&x11.surface.id())
+            .windows
+            .get(&id_of(&x11.surface))
             .is_some_and(|toplevel| toplevel.wants_fullscreen);
         let mut options = self.x11_options(x11.server, x11.window, fullscreen);
         let window = self.x11.window(x11);
@@ -1036,8 +1037,8 @@ impl State {
                 record.largest_output = largest;
             }
             let roots: Vec<WlSurface> = self
-                .toplevels
-                .values()
+                .windows
+                .all()
                 .filter_map(Toplevel::x11)
                 .filter(|x11| x11.server == server)
                 .map(|x11| x11.surface.clone())
@@ -1052,8 +1053,8 @@ impl State {
     /// it.
     fn x11_record_committed(&mut self, root: &WlSurface) {
         let Some(x11) = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.x11().cloned())
         else {
             return;
@@ -1077,8 +1078,8 @@ impl State {
                 self.close(root);
                 // It left the layout though X11 still maps it: its menus go to the rules again.
                 let x11 = self
-                    .toplevels
-                    .get(&root.id())
+                    .windows
+                    .get(&id_of(root))
                     .and_then(Toplevel::x11)
                     .map(|x11| (x11.server, x11.window));
                 if let Some((server, window)) = x11 {
@@ -1096,8 +1097,8 @@ impl State {
     /// [`answers`] says whether it does.
     fn x11_answer_size_asked(&mut self, root: &WlSurface) {
         let Some(x11) = self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(root))
             .and_then(|toplevel| toplevel.x11().cloned())
         else {
             return;
@@ -1115,7 +1116,7 @@ impl State {
 
     /// The size and limits of the open X11 window of `root` go to the layout when they changed.
     fn x11_update_window(&mut self, root: &WlSurface) {
-        let Some(toplevel) = self.toplevels.get(&root.id()) else {
+        let Some(toplevel) = self.windows.get(&id_of(root)) else {
             return;
         };
         let (Some(x11), Some(window)) = (toplevel.x11().cloned(), toplevel.window) else {
@@ -1126,7 +1127,7 @@ impl State {
         let limits = (options.min_size, options.max_size);
         let mut changed = false;
         if limits != previous_limits {
-            if let Some(toplevel) = self.toplevels.get_mut(&root.id()) {
+            if let Some(toplevel) = self.windows.get_mut(&id_of(root)) {
                 toplevel.limits = limits;
             }
             match self.layout.set_size_limits(window, limits.0, limits.1) {
@@ -1175,8 +1176,8 @@ impl State {
         }
         if let Some(root) = self.x11_root(server, window)
             && self
-                .toplevels
-                .get(&root.id())
+                .windows
+                .get(&id_of(&root))
                 .is_some_and(|toplevel| toplevel.window.is_some())
         {
             if parent_changed {
@@ -1331,7 +1332,7 @@ impl State {
             return;
         };
         let in_layout = self.x11_root(server, window).and_then(|root| {
-            let toplevel = self.toplevels.get(&root.id())?;
+            let toplevel = self.windows.get(&id_of(&root))?;
             Some((toplevel.window?, toplevel.shown_on))
         });
         let Some(x11_window) = self
@@ -1351,13 +1352,13 @@ impl State {
             _ if !x11_window.requested => requested,
             None => given,
             Some((id, shown_on)) => {
-                let fullscreen = self.layout.window(id).is_some_and(|info| info.fullscreen);
+                let state = self.layout.window_state(id).unwrap_or_default();
                 let emulated = shown_on
                     .and_then(|output| self.output_index(output))
                     .and_then(|index| {
                         emulated_rect(&x11_window.properties, &self.outputs[index], scale)
                     });
-                match (fullscreen, emulated) {
+                match (state.fullscreen, emulated) {
                     (true, Some(emulated)) if emulated == requested => requested,
                     _ => given,
                 }
@@ -1378,28 +1379,25 @@ impl State {
         };
         let root = self.x11_root(server, window);
         let open = root.as_ref().and_then(|root| {
-            let id = self.toplevels.get(&root.id())?.window?;
+            let id = self.windows.get(&id_of(root))?.window?;
             Some((root.clone(), id))
         });
         match open {
             Some((root, id)) => {
-                let info = self.layout.window(id);
+                let state = self.layout.window_state(id).unwrap_or_default();
                 if change.fullscreen {
-                    let current = info.as_ref().is_some_and(|info| info.fullscreen);
-                    self.events.window_state_changed(id);
-                    let outcome = self.layout.set_fullscreen(id, wanted(current));
+                    let outcome = self.layout.set_fullscreen(id, wanted(state.fullscreen));
                     self.answer_request(&root, id, outcome);
                 }
                 if change.maximized {
-                    let current = info.as_ref().is_some_and(|info| info.full_width);
-                    let outcome = self.layout.set_full_width(id, wanted(current));
+                    let outcome = self.layout.set_full_width(id, wanted(state.full_width));
                     self.answer_request(&root, id, outcome);
                 }
             }
             None => {
                 let toplevel = root
                     .as_ref()
-                    .and_then(|root| self.toplevels.get_mut(&root.id()));
+                    .and_then(|root| self.windows.get_mut(&id_of(root)));
                 if let Some(toplevel) = toplevel {
                     if change.fullscreen {
                         toplevel.wants_fullscreen = wanted(toplevel.wants_fullscreen);
@@ -1450,11 +1448,10 @@ impl State {
         else {
             return;
         };
-        let seat = self.layout.window(id).map(|info| info.seat);
+        let seat = self.layout.seat_of_window(id);
         let focused_client = seat
             .and_then(|seat| self.layout.focused(seat))
-            .and_then(|focused| self.windows.get(&focused))
-            .and_then(|surface| self.toplevels.get(surface))
+            .and_then(|focused| self.windows.of(focused))
             .and_then(Toplevel::x11)
             .map(X11Toplevel::client);
         if focused_client == Some(client) {
@@ -1536,8 +1533,8 @@ impl State {
         };
         let set_state = Some(state) != x11_window.state || owed;
         let awaits = self
-            .toplevels
-            .get(&x11.surface.id())
+            .windows
+            .get(&id_of(&x11.surface))
             .and_then(|toplevel| toplevel.window)
             .is_some_and(|window| self.layout.awaits_commit(window));
         if let Some(x11_window) = self.x11_window_mut(x11.server, x11.window) {
@@ -1594,7 +1591,7 @@ impl State {
         let seat = self.seat_id();
         let target = focus
             .and_then(|surface| self.window_of_surface(surface))
-            .and_then(|root| self.toplevels.get(&root.id()))
+            .and_then(|root| self.windows.get(&id_of(&root)))
             .and_then(Toplevel::x11)
             .map(|x11| (x11.server, x11.window));
         let mut commands = Vec::new();
@@ -1632,11 +1629,7 @@ impl State {
                 .iter()
                 .filter(|placed| told.contains(&placed.window))
             {
-                let x11 = self
-                    .windows
-                    .get(&placed.window)
-                    .and_then(|surface| self.toplevels.get(surface))
-                    .and_then(Toplevel::x11);
+                let x11 = self.windows.of(placed.window).and_then(Toplevel::x11);
                 if let Some(x11) = x11 {
                     let (tiled, over) = shown.entry(x11.server).or_default();
                     if placed.is_tiled() && !placed.fullscreen {

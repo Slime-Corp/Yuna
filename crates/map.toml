@@ -34,7 +34,7 @@ level-4-edges = ["yuna-types", "yuna-ipc"]
 
 # How many entries of [state-fields], at the end, date from before M2.21 and so give no `reason`. It
 # only goes down, with each field that leaves `State`.
-state-fields-from-before = 29
+state-fields-from-before = 22
 
 # Each crate of ADR-0159's table, those not yet made included; the script checks those in the
 # workspace. "→" reads "may depend on", by a normal or a build dependency; development
@@ -122,6 +122,8 @@ uwui-x11 = { owner = "yuna-xwm" }
 uwui-dbus = { owner = "yuna-mcp" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
 ash = { owner = "yuna-render" }
+# Opens libgbm and libudev as a real screen is opened (docs/rules/the-kernels-display.md).
+libloading = { owner = "yuna-kms" }
 # The process's logger, which the core installs for whoever runs it (`start_logging`).
 tracing-subscriber = { owner = "yuna-core" }
 
@@ -140,7 +142,10 @@ tracing-subscriber = { owner = "yuna-core" }
 "crates/yuna-bench/src/sandbox.rs" = { count = 1 }
 "crates/yuna-bench/src/wlcs/running.rs" = { count = 1 }
 "crates/yuna-input/src/xkb.rs" = { count = 18 }
-"crates/yuna-kms/src/card.rs" = { count = 18 }
+"crates/yuna-kms/src/buffers.rs" = { count = 12 }
+"crates/yuna-kms/src/card.rs" = { count = 19 }
+"crates/yuna-kms/src/hotplugs.rs" = { count = 9 }
+"crates/yuna-kms/src/library.rs" = { count = 2 }
 "crates/yuna-process/src/child.rs" = { count = 2 }
 "crates/yuna-process/src/guardian.rs" = { count = 2 }
 "crates/yuna-process/src/init.rs" = { count = 2 }
@@ -155,6 +160,7 @@ tracing-subscriber = { owner = "yuna-core" }
 "crates/yuna-render/src/pipelines.rs" = { count = 9 }
 "crates/yuna-render/src/renderer.rs" = { count = 8 }
 "crates/yuna-render/src/textures.rs" = { count = 8 }
+"crates/yuna-motion/tests/allocations.rs" = { count = 5 }
 "crates/yuna-render/src/vulkan.rs" = { count = 12 }
 "crates/yuna-render/tests/drawing/common.rs" = { count = 5 }
 "crates/yuna-scene/tests/allocations.rs" = { count = 5 }
@@ -311,12 +317,7 @@ clock = { crate = "yuna-core", until = "M2.19" }
 layout = { crate = "yuna-core", until = "M2.19" }
 outputs = { crate = "yuna-core", until = "M2.19" }
 retired_globals = { crate = "yuna-wayland", until = "M2.25" }
-toplevels = { crate = "yuna-core", until = "M2.13" }
-windows = { crate = "yuna-core", until = "M2.13" }
-window_ids = { crate = "yuna-core", until = "M2.13" }
-hidden_frames = { crate = "yuna-core", until = "M2.13" }
-window_counts = { crate = "yuna-core", until = "M2.13" }
-next_window_id = { crate = "yuna-core", until = "M2.13" }
+windows = { crate = "yuna-core", until = "M2.19", reason = "the windows' records, with their ids and what is counted of them, a part of the core apart, in the place of six fields" }
 drawing = { crate = "yuna-core", until = "M2.19", reason = "the renderer, what it is fed and the frames it draws, a part of the core apart, in the place of eight fields" }
 captures = { crate = "yuna-core", until = "M2.19", reason = "the captures asked, copied and done, a part of the core apart, in the place of five fields" }
 layout_dirty = { crate = "yuna-core", until = "M2.19" }
@@ -339,7 +340,7 @@ explicit_sync = { crate = "yuna-core", until = "M2.19", reason = "a protocol mod
 viewporter = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 colour_representation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 fractional_scale = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
-popups = { crate = "yuna-core", until = "M2.13" }
+popups = { crate = "yuna-core", until = "M2.19", reason = "the open popups, a part of the core apart (M2.13); it leaves with State" }
 activation = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15); it leaves with State" }
 screencopy = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what its sessions last copied; it leaves with State" }
 wlr_copies = { crate = "yuna-core", until = "M2.19", reason = "a protocol module in the new shape (M2.15), and what its managers last copied; it leaves with State" }

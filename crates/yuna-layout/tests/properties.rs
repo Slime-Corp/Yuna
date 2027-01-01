@@ -57,6 +57,11 @@ enum Op {
         scale: usize,
         size: usize,
     },
+    PlaceOutput {
+        output: u64,
+        x: i16,
+        y: i16,
+    },
     FocusOutput {
         seat: u64,
         output: u64,
@@ -242,6 +247,8 @@ fn op() -> impl Strategy<Value = Op> {
         1 => output().prop_map(Op::RemoveOutput),
         1 => (output(), 0..SCALES.len(), 0..SIZES.len())
             .prop_map(|(output, scale, size)| Op::ConfigureOutput { output, scale, size }),
+        1 => (output(), -4000..4000i16, -4000..4000i16)
+            .prop_map(|(output, x, y)| Op::PlaceOutput { output, x, y }),
         1 => (seat(), output()).prop_map(|(seat, output)| Op::FocusOutput { seat, output }),
         1 => (seat(), name.clone(), proptest::option::of(output()))
             .prop_map(|(seat, name, output)| Op::AddWorkspace { seat, name, output }),
@@ -364,7 +371,9 @@ fn acting_seat(layout: &Layout, op: &Op) -> Option<SeatId> {
         | Op::MoveToSpecial { seat, .. }
         | Op::MoveToOutput { seat, .. }
         | Op::Open { seat, .. } => Some(SeatId(seat)),
-        Op::RemoveOutput(o) | Op::ConfigureOutput { output: o, .. } => output_seat(o),
+        Op::RemoveOutput(o)
+        | Op::ConfigureOutput { output: o, .. }
+        | Op::PlaceOutput { output: o, .. } => output_seat(o),
         Op::Close(w)
         | Op::FocusWindow(w)
         | Op::SetFloating(w, _)
@@ -728,6 +737,13 @@ fn apply(layout: &mut Layout, op: &Op) -> Result<(), NotDone> {
             SIZES[size].1,
             yuna_types::Scale::nearest(SCALES[scale]).unwrap(),
         ),
+        Op::PlaceOutput { output, x, y } => layout.move_output(
+            OutputId(output),
+            Point {
+                x: f64::from(x),
+                y: f64::from(y),
+            },
+        ),
         Op::FocusOutput { seat, output } => layout.focus_output(s(seat), OutputId(output)),
         Op::AddWorkspace { seat, name, output } => {
             layout.add_workspace(s(seat), NAMES[name], output.map(OutputId))
@@ -939,7 +955,27 @@ fn run(options: Options, ops: &[Op]) -> Result<(), TestCaseError> {
         let before = format!("{layout:?}");
         let predicted = predicted_size(&layout, op);
         let strip_before = matches!(op, Op::Focus { .. }).then(|| strip_positions(&layout));
+        let states = |layout: &Layout| -> HashMap<WindowId, yuna_layout::WindowState> {
+            let windows = (1..=8u64).map(WindowId);
+            windows
+                .filter_map(|w| Some((w, layout.window_state(w)?)))
+                .collect()
+        };
+        let states_before = states(&layout);
         let result = apply(&mut layout, op);
+        let told: HashSet<WindowId> = layout.take_changed().collect();
+        let changed: HashSet<WindowId> = states(&layout)
+            .into_iter()
+            .filter(|(w, now)| states_before.get(w).copied().unwrap_or_default() != *now)
+            .map(|(w, _)| w)
+            .collect();
+        prop_assert_eq!(
+            told,
+            changed,
+            "step {}, {:?}: windows told changed",
+            step,
+            op
+        );
         if let Err(error) = layout.check_invariants() {
             return Err(TestCaseError::fail(format!(
                 "step {step}, {op:?}: invariant broken: {error}"

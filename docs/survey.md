@@ -1356,7 +1356,7 @@ lore.kernel.org (refused; the DRM pulls read as merge commits in Linus's tree), 
   ([smol-rs/polling#284](https://github.com/smol-rs/polling/issues/284)), which Yuna's rest
   tests caught: held at 3.11.0.
 - wayland-rs: no release since 0.31.14; its main branch reshapes `Dispatch`, drops
-  `delegate_dispatch!` and `WEnum`, and carries wayland 1.26's `wl_seat`. *Read at M2.13's
+  `delegate_dispatch!` and `WEnum`, and carries wayland 1.26's `wl_seat`. *Read at M2.25's
   design*: Stage 2's core does not tie itself to 0.31's shapes. calloop, x11rb, drm-rs and
   xkbcommon: nothing new.
 - Upstream Smithay, unreleased: `wl_keyboard` version 10's key repeat by the compositor;
@@ -1475,7 +1475,7 @@ Steam and Discord.
   `presentation-time`, `primary-selection`, `single-pixel-buffer-v1`, `tablet-v2`, `text-input-v3`,
   `viewporter`, `xdg-decoration`, `xdg-dialog-v1`, `xdg-foreign-v2`, `xdg-output`,
   `xdg-session-management-v1`, `xdg-toplevel-icon-v1` and `xdg-toplevel-tag-v1`, beside those the
-  [table's readings](#wayland-protocols-the-rivals-and-the-clients) name. *`protocols.md`'s clients updated; the configures a resize sends, read at M2.13's
+  [table's readings](#wayland-protocols-the-rivals-and-the-clients) name. *`protocols.md`'s clients updated; the configures a resize sends, read at Stage 2c's
   design.*
 - Firefox's main can draw in Display P3 on Wayland, behind a preference
   ([`04ad99908`](https://github.com/mozilla-firefox/firefox/commit/04ad99908), 2026-12-17), when the

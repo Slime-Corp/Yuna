@@ -118,7 +118,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, or Yuna's own arrow; a theme is read from files, so from a task (`drawing/named_cursors.rs`); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
-| `yuna-kms` | the calls to the kernel's displays, DRM and KMS, behind one trait, and who a monitor is, from its EDID; not yet wired ([rules](rules/the-kernels-display.md)); level 2 of the map, with `unsafe` code | rustix |
+| `yuna-kms` | the kernel's displays: the calls to DRM and KMS behind one trait ([rules](rules/the-kernels-display.md)), who a monitor is, from its EDID, and the backend of the monitors, `Display` ([rules](rules/driving-monitors.md)), its buffers by libgbm and the monitors plugged in by libudev, both loaded as a real screen is opened; no program runs on it yet; level 2 of the map, with `unsafe` code | `yuna-output`, `yuna-types`, libloading, rustix, tracing |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
@@ -197,12 +197,12 @@ own rules.
   place: its column, its index there, the column's width, fullscreen, or its floating rectangle
   and pin. `Layout::focus_window`, which activation and `FocusWindow` reach, puts one back there;
   an operation that would move or reshape one is refused (`WindowMinimised`).
-- **Reading it.** The compositor reads `Layout::arrange`: each window an output shows, bottom to
+- **Reading it.** `Layout::arrange_into`, which motion calls and the compositor reads by `Motion::arranged`, gives each window an output shows, bottom to
   top, with the size it is asked, its rectangle on the output's pixel grid, its states, and its
-  workspace, layer and column, which motion follows. Where one window is, `Layout::window_place`,
-  costs a search of its seat's workspaces; its state too, `Layout::window`, a search of its
-  workspace's windows; every window's state at once, `Layout::window_states`, one walk. Nothing in
-  the model runs between operations.
+  workspace, layer and column. Where one window is, `Layout::window_place`,
+  costs a search of its seat's workspaces; its state, `Layout::window_state`, a lookup.
+  `Layout::take_changed` names the windows whose state operations changed. Nothing in the model
+  runs between operations.
 - **Clients' sizes.** A window has the size it is *asked*, for its configure, and the size its
   client *committed*, which it is drawn at. The compositor passes on each client's limits and
   committed geometry. A dialog opens floating, centred on its parent.
@@ -223,8 +223,8 @@ an arrangement.
   object and reads no clock.
 - **The flow.** After a change of the layout, the compositor calls `Motion::update` at the
   refresh's time. At each refresh, `Motion::frame` gives each window's rectangle and alpha at the
-  time the frame is shown; `Motion::end` says when the output's motion ends; `told_visible`,
-  which windows are told they are shown.
+  time the frame is shown; `Motion::end` says when the output's motion ends; `arranged`, where the
+  layout puts each window; `told_visible`, which windows are told they are shown.
 - **Its invariants.** Springs and curves are computed in closed form from their start alone,
   exact at their end ([ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md)): a
   motion rests exactly at its arrangement, and then nothing runs. A spring retargeted keeps its
@@ -298,6 +298,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`output_objects.rs`](../crates/yuna-core/src/output_objects.rs) | `wl_output` and `xdg-output`: what clients are told of the outputs, and each surface of those it is on, a module [in the new shape](#the-boundary) |
 | [`frames.rs`](../crates/yuna-core/src/drawing/frames.rs) | the frame loop |
 | [`showing.rs`](../crates/yuna-core/src/showing.rs) | a frame drawn, from its screen to its refresh: promised, refused, or given again to a busy screen; what a screen tells |
+| [`monitors.rs`](../crates/yuna-core/src/monitors.rs) | on a display, an output for each monitor plugged in, at its user's mode, scale and place, and what becomes of one refused |
 | [`frame_record.rs`](../crates/yuna-core/src/frame_record.rs) | each seat's record of its frames, inputs and commits: three rings, written in place |
 | [`waits.rs`](../crates/yuna-core/src/waits.rs) | the commits that wait for their buffer to be drawn; the number of a surface's commits, for [the boundary](#the-boundary) |
 | [`fences.rs`](../crates/yuna-core/src/drawing/fences.rs) | the fences those commits wait for: a dma-buf's, taken from the kernel, all watched as one source |
@@ -310,6 +311,7 @@ what it holds. Each module's documentation gives its contracts.
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell`'s windows in front of the layout; `Toplevel`, the record both shells' windows share |
+| [`windows.rs`](../crates/yuna-core/src/windows.rs) | the windows' records, found by surface or by id, with what is counted and listed of them |
 | [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration`, `xdg-dialog-v1` and `xdg-foreign` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
@@ -643,7 +645,8 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs), [the rules](rules/popups.md)) are not windows of the layout:
 `popups/tree.rs` keeps each window's, and each layer surface's, in the order that they opened, each with its place, by surface ids
 alone. A popup is placed by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its
-window, or above the layer of its layer surface, called back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
+window, or above the layer of its layer surface, called back with it, and dismissed with it. What goes past an edge of that output
+shows on the one beside (`popups/beside.rs`). An explicit grab is granted only in answer to the user, by a serial the seat sent
 ([the seat](rules/seat.md#popups)). Between refreshes, the keyboard moves only within the window it is on. A popup past
 a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed
 at once.
@@ -669,6 +672,8 @@ Each output ([`output.rs`](../crates/yuna-core/src/output.rs)) has a *screen*, w
 compositor's *backend*: the [rules](rules/outputs.md) give the contract between them and why. The one backend of
 today's programs, `yuna_headless::VirtualScreens`, takes any size, rate and scale, and has no monitor. Another,
 `PlayedScreens`, is busy, late, refuses a frame or goes away as a test commands; the headless tests run on both.
+On `yuna-kms`'s `Display`, the outputs are the monitors plugged in, which [`monitors.rs`](../crates/yuna-core/src/monitors.rs)
+follows ([rules](rules/monitors-as-outputs.md)); no program runs on it yet.
 A compositor keeps `MAX_OUTPUTS` at most. A caller adds, changes and
 removes them by commands ([A command](#a-command)); `Compositor::add_output`, `configure_output` and
 `remove_output` do the same with a whole mode, for MCP's `seat create`, the examples and the tests.
@@ -1434,9 +1439,11 @@ and each test file's documentation says what the file covers.
 - **The cursor themes**: `crates/yuna-cursor/tests/`: `pictures.rs`, a cursor's file, right, faulty or hostile; `themes.rs`, which
   theme's cursor is found. `references/cursor/` gives `yuna-cursor` and libXcursor the same random files and folders, and by hand the
   machine's own themes. In the captures: `tests/headless/named_cursors.rs`, with a theme made for the tests.
-- **The kernel's displays**: `references/kms/` compares each structure and number of `yuna-kms` with the kernel's headers and libdrm's, and gives
-  the same EDIDs to `yuna-kms` and to libdisplay-info; `crates/yuna-kms/tests/edid/` reads made, damaged and random ones. The
-  test machine runs the crate's example `describe` on the screens that its kernel plays.
+- **The kernel's displays**: `references/kms/` compares each structure and number of `yuna-kms` with the kernel's headers and libdrm's, and its functions of libgbm and libudev with theirs, and gives
+  the same EDIDs to `yuna-kms` and to libdisplay-info; `crates/yuna-kms/tests/edid/` reads made, damaged and random ones;
+  `crates/yuna-kms/tests/display.rs` drives monitors on a played kernel, and what goes wrong with them;
+  `crates/yuna-kms/tests/screens/` has them do all that they owe the core. The test machine runs the crate's examples on the screens that its kernel plays:
+  `describe`, and `screens`, whose steps are those same ones.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads
@@ -1464,7 +1471,7 @@ and each test file's documentation says what the file covers.
   the scene fed and checked at every frame
   ([above](#the-scene-fed-and-checked)); WLCS's compositor does too. They all run twice, on the virtual
   screens and, with `YUNA_PLAYED_SCREENS`, on the played ones; `played_screen.rs` commands these.
-- **The contract of the outputs**: `crates/yuna-headless/tests/contract.rs`, on both backends.
+- **The contract of the outputs**: `crates/yuna-headless/tests/contract.rs`, on both headless backends and on the monitors' one, over a played kernel.
 - **Robustness**: `misbehaving.rs` and `x11_misbehaving.rs` run hostile clients beside a
   well-behaved *sentinel*. Each story checks that Yuna's state stays sound
   (`Compositor::check_windows`, `Compositor::check_popups_and_keyboard`), that the sentinel is

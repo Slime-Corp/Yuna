@@ -18,7 +18,8 @@ The kernel is read at 7.4, Weston at 16.0.0; what is said to be seen ran in the 
 - **Every wait and every command has a bound of seconds, and the whole story five minutes**: the framework's own are a quarter of an hour, or none,
   on a machine of CI's that others wait for.
 - **Yuna's own calls to the display run in it first, before any login**: the crate `yuna-kms` alone is built for it, so that of the
-  workspace only that crate and the two manifests at the root start a machine ([rules](the-kernels-display.md)).
+  workspace only that crate and the two manifests at the root start a machine ([rules](the-kernels-display.md)). Its `Display` then does there what it does on the
+  played kernel, a monitor unplugged as another changes mode included ([rules](driving-monitors.md)).
 - **Until Yuna runs in it, a compositor of nixpkgs proves the machine**: Weston, whose Vulkan renderer takes the first driver it is
   given, and draws in buffers of the display's device, as Yuna will. wlroots, sway's base, takes the display device's own driver unless told to draw in
   software: that was not tried.
@@ -35,8 +36,8 @@ The kernel is read at 7.4, Weston at 16.0.0; what is said to be seen ran in the 
 
 ## What VKMS and the machine cannot do
 
-- **VKMS has no variable rate, no asynchronous flip, no scaling, no EDID and no code for sleep**, and refuses little. What it cannot refuse, the played kernel
-  of [M2.31](../plan/m2.31-the-kernels-display.md) will.
+- **VKMS has no variable rate, no asynchronous flip, no scaling, no EDID and no code for sleep**, and refuses little. What it cannot refuse, `yuna-kms`'s played
+  kernel does ([rules](driving-monitors.md)).
 - **Lavapipe draws into a buffer that VKMS shows (seen)**: libgbm allocates it on VKMS's own device, and Vulkan imports its descriptor.
   Lavapipe offers the buffers' modifiers only where it may open `/dev/udmabuf`, which systemd gives to the user of the session at the screen: no group
   is needed.

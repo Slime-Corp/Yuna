@@ -252,12 +252,12 @@ impl Floating {
         nearest_in_direction(from, direction, &others)
     }
 
-    /// Every window with its rectangle on the output and the size it is asked, bottom to top,
-    /// snapped to the grid. A window is asked 0 on each axis, to choose its own size, but on an
+    /// Gives `each` every window with its rectangle on the output and the size it is asked, bottom
+    /// to top, snapped to the grid. A window is asked 0 on each axis, to choose its own size, but on an
     /// axis whose size is fixed; or the size a rule or the compositor set; or, until its next
     /// commit, the size the compositor asked once. It is drawn at what its client committed, from
     /// its corner, as niri draws a tile at its window's size.
-    pub fn arrange(&self, area: &Area, out: &mut Vec<Arranged>) {
+    pub fn arrange(&self, area: &Area, mut each: impl FnMut(Arranged)) {
         for f in &self.windows {
             let sizing = area.sizing(f.window);
             let drawn = area.drawn_size(&sizing, f.rect.size());
@@ -276,7 +276,7 @@ impl Floating {
             } else {
                 sizing.fixed_axes()
             };
-            out.push(Arranged {
+            each(Arranged {
                 window: f.window,
                 rect,
                 configure,

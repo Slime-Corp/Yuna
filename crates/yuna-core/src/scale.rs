@@ -31,6 +31,7 @@ use yuna_wayland::fractional_scale::{FractionalScaleDispatch, ManagerRequest};
 use yuna_wayland::seat::CURSOR_ROLE;
 use yuna_wayland::{Display, ObjectHandle, ObjectId};
 
+use crate::shell::id_of;
 use crate::state::{State, tree_root};
 use crate::xwayland::DRAG_ICON_ROLE;
 pub(crate) use fractional::FractionalScale;
@@ -82,8 +83,8 @@ impl State {
 
     /// The output the toplevel, layer surface or lock surface whose surface is `window` is shown on.
     fn output_showing(&self, window: &WlSurface) -> Option<OutputId> {
-        self.toplevels
-            .get(&window.id())
+        self.windows
+            .get(&id_of(window))
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
                 let window = ObjectId::from_raw(window.id());

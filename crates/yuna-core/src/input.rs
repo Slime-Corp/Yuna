@@ -55,9 +55,10 @@ use crate::command::refusal;
 use crate::drawing::render;
 use crate::frame_record::{InputDevice, InputKind};
 use crate::output::OutputState;
+use crate::popups::OpenPopup;
 use crate::seat_events::on_layout;
 use crate::seat_protocol::Cursor;
-use crate::shell::Toplevel;
+use crate::shell::{Toplevel, id_of};
 use crate::state::{OWNER_SEAT, State, tree_root};
 use crate::xwayland::X11Toplevel;
 
@@ -285,26 +286,25 @@ impl State {
                 hit(&surface, origin.into()).map(found)
             })
         };
-        let hit_popups_of = |layers: &[Layer]| {
-            let popups = self.popups_of_layers(output, layers);
+        let hit_popups = |popups: Vec<(Rect, &OpenPopup)>| {
             popups.into_iter().rev().find_map(|(at, popup)| {
                 let origin = Point::from((at.x, at.y)) + Point::from(popup.surface_corner());
                 hit(&popup.shown, origin).map(found)
             })
         };
+        let hit_popups_of = |layers: &[Layer]| hit_popups(self.popups_of_layers(output, layers));
         let menus = with_menus.then(|| self.x11_shown_menus(output));
-        let hit_lone_menu = || {
-            menus.iter().flat_map(|menus| &menus.lone).find_map(|lone| {
+        let hit_menu_over_windows = || {
+            let mut menus = menus.iter().flat_map(|menus| menus.over_windows());
+            let x11 = menus.find_map(|lone| {
                 let origin =
                     render::x11_menu_origin(&lone.surface, lone.corner, lone.x11_scale, output);
                 hit(&lone.surface, origin?).map(found)
-            })
+            });
+            x11.or_else(|| hit_popups(self.popups_from_beside(output)))
         };
         let hit_window = |drawn: &yuna_motion::Drawn| {
-            let toplevel = self
-                .windows
-                .get(&drawn.window)
-                .and_then(|surface| self.toplevels.get(surface))?;
+            let toplevel = self.windows.of(drawn.window)?;
             let rect = drawn.rect;
             let corner = Point::<f64, Logical>::from((rect.x, rect.y));
             // An X11 window's menus, topmost first, where the frame draws them, so that the
@@ -355,7 +355,7 @@ impl State {
         };
         let frame = self.motion.frame(output.id, at);
         if self.layer_shell.is_empty() {
-            return hit_lone_menu().or_else(|| hit_windows(&frame.windows));
+            return hit_menu_over_windows().or_else(|| hit_windows(&frame.windows));
         }
         let stack = output.stack(&frame.windows);
         let hit_under_fullscreen =
@@ -364,7 +364,7 @@ impl State {
             |layers: &[Layer]| (!stack.covered).then(|| hit_popups_of(layers)).flatten();
         hit_popups_of(&[Layer::Overlay])
             .or_else(|| hit_layer(Layer::Overlay))
-            .or_else(hit_lone_menu)
+            .or_else(hit_menu_over_windows)
             .or_else(|| hit_windows(stack.over_top))
             .or_else(|| hit_popups_under_fullscreen(&[Layer::Top]))
             .or_else(|| hit_under_fullscreen(Layer::Top))
@@ -434,7 +434,7 @@ impl State {
             let corner = Point::from(self.popups.get(&id)?.surface_corner());
             return Some(self.root_origin(&window)? + corner);
         }
-        let toplevel = self.toplevels.get(&window.id())?;
+        let toplevel = self.windows.get(&id_of(&window))?;
         let output = &self.outputs[self.output_index(toplevel.shown_on?)?];
         let at = output.motion_read_at(self.clock.now());
         let frame = self.motion.frame(output.id, at);
@@ -659,7 +659,7 @@ impl State {
         let window = pressed
             .as_ref()
             .and_then(|surface| self.window_of_surface(surface));
-        let window = window.and_then(|root| self.toplevels.get(&root.id())?.window);
+        let window = window.and_then(|root| self.windows.get(&id_of(&root))?.window);
         if let Some(id) = window
             && self.layout.focused(seat) != Some(id)
         {
@@ -718,7 +718,7 @@ impl State {
         let location = Point::from((shown.rect.x + x, shown.rect.y + y));
         let hit = self.hit_test(location, true)?;
         let root = self.window_of_surface(&hit.surface)?;
-        self.toplevels.get(&root.id())?.window
+        self.windows.get(&id_of(&root))?.window
     }
 
     /// Where the seat's pointer is, and what it is on.
@@ -767,7 +767,7 @@ impl State {
     /// The window that `surface` is part of, by its subsurfaces or a popup of it.
     pub(crate) fn window_showing(&self, surface: &WlSurface) -> Option<WindowId> {
         let root = self.window_of_surface(surface)?;
-        self.toplevels.get(&root.id())?.window
+        self.windows.get(&id_of(&root))?.window
     }
 
     /// The keycode of the key XKB names `name` ("Return", "a", "F5") on the seat's keymap

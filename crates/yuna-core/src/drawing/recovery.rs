@@ -46,6 +46,8 @@ pub(crate) struct Tries {
     waits: bool,
     /// Whether its next frame is such a try.
     trying: bool,
+    /// How many frames in a row its screen promised a refresh and never showed. A promise ends the tries, not this.
+    pub lost: u32,
 }
 
 /// What a test has the renderer opened again be, in place of a sound one
@@ -113,6 +115,16 @@ impl State {
         tries.waits || tries.count == MOST_TRIES
     }
 
+    /// Whether output `index` is drawn again already, or will be, or was too many times: what a refusal tells asks no more.
+    pub(crate) fn is_tried(&self, index: usize) -> bool {
+        self.outputs[index].tries.trying || self.is_failing(index)
+    }
+
+    /// Whether output `index` shows less than it should, for a frame that was refused or never showed.
+    pub(crate) fn has_failed(&self, index: usize) -> bool {
+        self.is_tried(index) || self.outputs[index].tries.lost > 0
+    }
+
     /// Output `index`'s frame is shown, or nothing had changed: nothing is to try again for it.
     pub(crate) fn need_not_draw_again(&mut self, index: usize) {
         let output = &mut self.outputs[index];
@@ -124,7 +136,15 @@ impl State {
 
     /// Forgets that output `index`'s last frame failed. A GPU lost waits for the same deadline.
     pub(crate) fn try_no_more(&mut self, index: usize) {
-        let tries = std::mem::take(&mut self.outputs[index].tries);
+        let tries = &mut self.outputs[index].tries;
+        let lost = tries.lost;
+        let tries = std::mem::replace(
+            tries,
+            Tries {
+                lost,
+                ..Tries::default()
+            },
+        );
         let others_wait = || self.outputs.iter().any(|output| output.tries.waits);
         if tries.waits && !others_wait() && !self.drawing.renderer.is_lost() {
             self.clock.disarm(Deadline::Again);
@@ -144,6 +164,7 @@ impl State {
                 self.arm_refresh(id);
             }
         }
+        self.look_for_a_monitor();
     }
 
     /// Opens the GPU again if it was lost: see the module's documentation.

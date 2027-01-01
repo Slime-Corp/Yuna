@@ -141,6 +141,7 @@ fn a_size_is_needed_and_an_anchor_rectangle_of_no_size_is_not() {
     let sane = Positioner {
         x: hangs_from(0),
         y: hangs_from(0),
+        is_reactive: false,
     };
     assert!(sane.is_sane());
     let mut point = sane;
@@ -187,7 +188,11 @@ proptest! {
     /// No value panics, and a popup that holds sane ones ends where it is allowed to.
     #[test]
     fn it_ends_within_the_area_when_it_may(x in along(), y in along(), at in value(), length in 1..5000) {
-        let positioner = Positioner { x, y };
+        let positioner = Positioner {
+            x,
+            y,
+            is_reactive: false,
+        };
         let area = Span::new(at, length);
         let placed = positioner.place(Some(Place { x: area, y: area }));
         if !positioner.is_sane() || at.unsigned_abs() > MOST {

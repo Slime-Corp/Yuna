@@ -6,12 +6,11 @@
 
 use crate::colour::Colour;
 use crate::command::refusal;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-use rustc_hash::FxHashMap;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::utils::{Rectangle, SERIAL_COUNTER};
 use smithay::wayland::buffer::BufferHandler;
@@ -32,7 +31,7 @@ use yuna_layout::{Layout, OutputInsets};
 use yuna_motion::{Change, Motion, Settings};
 use yuna_output::Backend;
 use yuna_surfaces::UpdateNumber;
-use yuna_types::{OutputId, SeatId, WindowId};
+use yuna_types::{OutputId, SeatId};
 use yuna_wayland::layer_shell::{
     Layer as WlrLayer, LayerShellDispatch, SURFACE_ROLE as LAYER_SURFACE_ROLE, ShellRequest,
     SurfaceEvent, SurfaceRequest,
@@ -52,7 +51,8 @@ use crate::screencopy::Screencopy;
 use crate::seats::{SeatData, ServedSeat, Serving};
 use crate::security_context::{SandboxNumber, Sandboxes};
 use crate::selection::Selections;
-use crate::shell::Toplevel;
+use crate::shell::id_of;
+use crate::windows::Windows;
 use crate::xwayland::DRAG_ICON_ROLE;
 use crate::{ClientArrival, ClientProcess, Error};
 
@@ -91,22 +91,8 @@ pub(crate) struct State {
     /// The disabled globals of removed outputs, with when each was removed on Yuna's clock:
     /// destroyed later (`output.rs`).
     pub retired_globals: Vec<(Duration, OutputId, GlobalId)>,
-    /// Every `xdg_toplevel`, by its surface's id.
-    pub toplevels: HashMap<ObjectId, Toplevel>,
-    /// The surface of each window the layout holds.
-    pub windows: FxHashMap<WindowId, ObjectId>,
-    /// The ids of `windows`, in order, kept in step with it where a window opens and closes
-    /// (`shell.rs`, `State::check_windows`): what the descriptions of windows walk in the order
-    /// windows opened, and a page of windows from its cursor (`Compositor::windows_page`).
-    /// `windows` stays a hash map, read in constant time on the paths of every frame.
-    pub window_ids: BTreeSet<WindowId>,
-    /// The windows no output shows, hidden or refused, that wait for frame callbacks, by when
-    /// they are due (`frames.rs`).
-    pub hidden_frames: crate::drawing::frames::HiddenFrames,
-    /// How many windows the layout holds of each client, for its cap (`shell.rs`).
-    pub window_counts: HashMap<crate::shell::WindowOwner, usize>,
-    /// The next window's id: ids increase and are never reused.
-    pub next_window_id: u64,
+    /// The windows, open in the layout or not (`windows.rs`).
+    pub windows: Windows,
     /// Whether the layout changed since it was last arranged.
     pub layout_dirty: bool,
     /// What events tell, marked where it changes, and what they told, once someone watches
@@ -247,12 +233,7 @@ impl State {
             captures,
             outputs: Outputs::new(backend, first_id),
             retired_globals: Vec::new(),
-            toplevels: HashMap::new(),
-            windows: FxHashMap::default(),
-            window_ids: BTreeSet::new(),
-            hidden_frames: crate::drawing::frames::HiddenFrames::default(),
-            window_counts: HashMap::new(),
-            next_window_id: first_id,
+            windows: Windows::new(first_id),
             layout_dirty: false,
             events: crate::events::EventMarks::default(),
             layout_change: Change::Animated,
@@ -560,7 +541,7 @@ impl CompositorHandler for State {
         self.discard_feedback(never_shown);
         self.drawing.surface_destroyed(surface);
         // A client may destroy a toplevel's surface before the toplevel: its window closes then.
-        if self.toplevels.contains_key(&surface.id()) {
+        if self.windows.contains(&id_of(surface)) {
             self.toplevel_gone(surface);
         } else if get_role(surface) == Some(POPUP_ROLE) {
             self.popup_gone(&id);
@@ -587,15 +568,17 @@ impl State {
         let root = tree_root(parent);
         let toplevel = self.window_of_tree(&root);
         let shown_on = self
-            .toplevels
-            .get(&toplevel.id())
+            .windows
+            .get(&id_of(&toplevel))
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
                 let root = yuna_wayland::ObjectId::from_raw(toplevel.id());
                 let of_the_lock = || self.session_lock.output_of(&root);
                 self.layer_shell.output_of(&root).or_else(of_the_lock)
             });
-        if let Some(output) = shown_on {
+        // A popup's shows on the outputs beside too.
+        let beside = self.outputs_beside_of(&yuna_wayland::ObjectId::from_raw(root.id()));
+        for output in shown_on.into_iter().chain(beside) {
             self.tree_leaves(output, surface);
             self.schedule_refresh_for_content(output, DrawCause::Commit(client_number(surface)));
         }
@@ -647,7 +630,7 @@ impl State {
         if let Some(number) = committer {
             // A popup's commit is its window's, as its window's trees hold it.
             let toplevel = self.window_of_tree(&root);
-            let window = self.toplevels.get(&toplevel.id()).and_then(|t| t.window);
+            let window = self.windows.get(&id_of(&toplevel)).and_then(|t| t.window);
             let now = self.clock.now();
             if let Some(seat) = &mut self.serving.seat {
                 let surface = committed.id().protocol_id();
@@ -674,7 +657,7 @@ impl State {
                 self.x11_surface_serial(applied.server, surface.clone(), applied.serial);
             }
         }
-        if self.toplevels.contains_key(&root.id()) {
+        if self.windows.contains(&id_of(&root)) {
             self.toplevel_committed(&root, &surfaces);
         } else if get_role(&root) == Some(POPUP_ROLE) {
             self.popup_committed(&root, &surfaces);
@@ -1050,6 +1033,8 @@ impl State {
                 }
             }
         }
+        // A bar may have moved.
+        self.popups_follow_layer_surfaces();
         errored
     }
 

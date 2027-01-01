@@ -1,11 +1,14 @@
 # What programs say of their windows
 
-Concerns: `crates/yuna-core/src/xdg_shell`, `crates/yuna-core/src/shell.rs`, `crates/yuna-wayland/src/xdg_shell.rs`,
+Concerns: `crates/yuna-core/src/xdg_shell`, `crates/yuna-core/src/shell.rs`, `crates/yuna-core/src/windows.rs`, `crates/yuna-wayland/src/xdg_shell.rs`,
 `crates/yuna-wayland/src/wayland_rs/xdg_shell.rs`, `crates/yuna-wayland/src/xdg_foreign.rs`
 
 `xdg-shell`, with `xdg-decoration`, `xdg-dialog` and `xdg-foreign`, which add to its windows, in one [protocol module](protocol-modules.md).
 Where windows go is the layout's; [menus have their page](popups.md).
 
+- **The windows' records are a part apart**, `Windows` (`windows.rs`), which X11's windows share: one opens, closes, waits hidden and goes by
+  one call each, which keeps its record, the ids in order and what is counted in step. Refused: fields side by side in
+  `State`, kept in step by hand wherever one changes. Checked after each random request, by `State::check_windows`.
 - **A window is known by its surface; its other objects only lead there.** Once one of them is gone, what is left asks for nothing, and
   is no error: programs end in any order. A menu asked on a window whose surface is gone is dismissed. Checked by
   `nothing_is_left_of_what_is_gone` and `a_popup_on_a_window_without_its_surface_is_dismissed`.

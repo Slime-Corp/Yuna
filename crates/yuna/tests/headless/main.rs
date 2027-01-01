@@ -53,6 +53,7 @@ mod logged;
 mod mcp;
 mod minimising;
 mod misbehaving;
+mod monitors;
 mod motion;
 mod motion_pacing;
 mod named_cursors;

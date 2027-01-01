@@ -1,7 +1,7 @@
 # The menus and tooltips of a window
 
 Concerns: `crates/yuna-core/src/popups.rs`, `crates/yuna-core/src/popups`, `crates/yuna/tests/headless/popups.rs`,
-`crates/yuna/tests/headless/layer_shell/popups.rs`
+`crates/yuna/tests/headless/popups`, `crates/yuna/tests/headless/layer_shell/popups.rs`
 
 What a menu's grab gives and takes is [the seat's](seat.md#popups); what its client says of it,
 [xdg-shell's](xdg-shell.md).
@@ -12,8 +12,13 @@ What a menu's grab gives and takes is [the seat's](seat.md#popups); what its cli
   together, as Smithay did: a menu opened last could show under an older one. Checked by `a_new_popup_shows_over_all_those_before_it`.
 - **A popup opens only on a mapped window or on an open popup, and closes with it**, the topmost first. So a parent always comes
   before what hangs from it in its window's list, which has no cycle: nothing walks a chain of parents.
-- **Its place is worked out when it commits, never when it is drawn.** A frame reads a list, without a search nor an allocation. The
+- **Its place is worked out when it commits, never when it is drawn.** A frame reads its window's list, without a search nor an allocation; where
+  there are several outputs, it also looks among the open popups for those it shows from beside. The
   place is the one that its client last acknowledged: moved sooner, a menu would show its old picture at its new place.
+- **A reactive popup is told its new place once, where its window goes**, as it or its output moves, or as the menu it is on does; not each
+  step of the way: its client would answer places already left. Hidden with its window, it is told nothing. One that is not reactive stays
+  where it was placed on its window. Checked by `a_reactive_popup_is_placed_again_as_its_window_moves`,
+  `a_reactive_popup_follows_the_popup_it_is_on` and `a_bars_reactive_menu_is_placed_again_as_the_bar_moves`.
 - **A popup destroyed while another on it is open is its client's error**, `not_the_topmost_popup`, at once. One told that it is done is open no
   more: a client may destroy those in any order. Checked by `popups_misused_take_nothing_down`.
 - **A popup unmapped closes untold, and may show again**, as xdg-shell has it: only those on it are dismissed. Checked by
@@ -45,7 +50,16 @@ A bar, a dock or a wallpaper opens menus too (`get_popup`). The rules above hold
 - **A popup made without a parent waits for the protocol that gives it one**, and is its client's error if it commits before. Checked by
   `a_popup_that_nothing_gives_a_parent_is_an_error`.
 
-## Not built yet
+## Past an edge of the output
 
-- **The popups that follow their window, and those across two outputs**: M2.13
-  ([plan](../plan/m2.13-xdg-shell-and-popups.md)). Until then they are placed once, and cut at their output's edge.
+- **A menu belongs to the output that shows its window**, and is kept within it as its client allows; what goes past an edge all the same
+  shows on the output beside, at that one's own scale, and takes the pointer there (owner). An X11 menu too. Refused: cutting it at the edge, which
+  hides the end of a menu that asks no adjustment. Which output holds the menu of a window seen on two is decided with the interactive move,
+  at Stage 2c: until then a window shows on one alone. Checked by `a_popup_past_the_edge_shows_on_the_output_beside`,
+  `a_bars_menu_past_the_edge_takes_the_pointer_on_the_output_beside` and
+  `an_x11_menu_past_the_edge_shows_on_the_output_beside`.
+- **Nothing comes so over a fullscreen window**: a menu of the other screen may not cost a game its frames.
+- **What scrolls out of view leaves the output beside at once**: its window's place is then over that one. Checked by
+  `a_popup_leaves_the_output_beside_as_its_window_scrolls_out`.
+- **Its own output alone calls it back**, whose frames it follows. Refused: both, which would have a client draw at two rates. Checked
+  by `a_popup_is_called_back_by_its_own_output_alone`.

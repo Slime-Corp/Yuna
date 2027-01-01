@@ -14,12 +14,12 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 - **The contract has the kernel's shape**, read in VKMS, its own virtual screen: one frame waits at a time and a second finds
   the screen busy, any frame may be refused, and the refresh is told after. Refused: a contract that only the virtual
   screens need, to be widened at Stage 2b, when the core would already lean on what a monitor does not promise.
-- **The headless tests pass on both backends**, unchanged: the virtual screens, and the played ones, which hold a frame and tell
+- **The headless tests pass on both headless backends**, unchanged: the virtual screens, and the played ones, which hold a frame and tell
   its refresh as a monitor does. A test may say what only one of them does in its own file alone. Checked by the
-  `played-tests` step, and the contract itself by `crates/yuna-headless/tests/contract.rs`.
+  `played-tests` step, and the contract itself, on [the monitors' backend](driving-monitors.md) too, by `crates/yuna-headless/tests/contract.rs`.
 - **No shipped program runs on the played screens**: only a debug build reads `YUNA_PLAYED_SCREENS`.
 - **A screen has no timer, thread or clock.** It says when it will have news, and the core's clock asks then; it wakes the loop
-  only for what no one could foresee, a monitor unplugged. So nothing runs at rest, and the manual clock drives any backend.
+  only for what no one could foresee, a monitor unplugged or a display that is back. So nothing runs at rest, and the manual clock drives any backend.
   Checked by `an_output_unplugged_wakes_yuna_at_rest` and `an_unplugged_screen_wakes_the_core_and_says_so_once`.
 - **A frame that a busy screen did not take is given again, not drawn again**, at the next refresh. The output draws no other
   meanwhile, since its image holds that one. After a second it counts as refused, or a screen that never frees itself would
@@ -30,9 +30,14 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
   `a_frame_refused_is_drawn_again_a_second_later` and
   `an_output_whose_plane_is_taken_is_tried_ten_times_then_rests`. So is an image shown again, unchanged, to keep a motion's pace
   under VRR: `an_image_shown_again_is_a_frame_like_any`.
+- **A frame that was promised and never showed has failed too**, once its screen gives it up. Yuna asks whether those that
+  follow show, and gives up after ten. Checked by `a_frame_that_never_shows_is_drawn_again` and
+  `a_screen_that_never_shows_is_tried_ten_times_then_rests`.
+- **While another program has the display, no frame fails**: each is lost, none is tried again, and the output is drawn whole once its screen is
+  back. Checked by `a_display_taken_back_is_no_failure`.
 - **A client that asks when its frame showed is told the refresh it did show at**, not the one hoped for; the record of frames
   follows. Nobody asking, the record keeps the refresh promised: to hear of each frame would wake Yuna once more for each. Checked
-  by `a_frame_shown_late_is_told_when_it_showed`.
+  by `a_frame_shown_late_is_told_when_it_showed`. A commit that changes nothing has the same image shown again, and told. Checked by `a_commit_that_changes_nothing_shows_after_the_frame_before_it`.
 - **Whoever asks is answered once.** The frame that shows the content takes the question with it, and whatever loses the frame
   answers "never shown", as `TakenFeedback` does when it is dropped: a refusal, an output gone. So does the end of the surface before any
   frame. Asked of a cursor's surface or a drag's icon, it waits for the next content that asks too, or for the surface's end, as with
@@ -56,8 +61,8 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
 
 ## Not built yet
 
-- **A real screen**, `yuna-kms`: Stage 2b. The contract gains what it needs then: the colours a mode carries, the planes, a
-  descriptor to watch, a monitor plugged in. A mode the kernel refuses after it said yes is then a frame refused.
+- **A program on a real screen**: Stage 2b. The core follows [the monitors](monitors-as-outputs.md), on a played kernel alone yet. The colours that a mode carries and the planes
+  come with what needs them.
 
 This page was written with M2.22. What clients are told of the outputs is in
 [a page of its own](what-clients-know-of-outputs.md); an output's scale and the grid of its pixels are in

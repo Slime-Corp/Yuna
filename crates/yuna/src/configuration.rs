@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use yuna_config::{Length, Reading, Settings, Severity, Spring};
-use yuna_core::{Compositor, OWNER_SEAT};
+use yuna_core::{Compositor, MonitorMode, MonitorSettings, OWNER_SEAT};
 use yuna_cursor::Theme;
 use yuna_ipc::{Caller, Command};
 use yuna_layout::ColumnWidth;
@@ -118,6 +118,22 @@ pub fn check(asked: &Asked) -> ExitCode {
     } else {
         printed
     }
+}
+
+/// What `settings` ask of the monitors, in the file's order.
+pub fn monitors(settings: &Settings) -> Vec<MonitorSettings> {
+    let monitors = settings.outputs.iter().map(|output| MonitorSettings {
+        name: output.name.clone(),
+        mode: output.mode.map(|mode| MonitorMode {
+            width: mode.width,
+            height: mode.height,
+            rate: mode.rate,
+        }),
+        scale: output.scale,
+        position: output.position,
+        off: output.off,
+    });
+    monitors.collect()
 }
 
 /// How windows are laid out by `settings`.
