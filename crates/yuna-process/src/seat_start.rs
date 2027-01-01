@@ -249,18 +249,24 @@ impl SeatStart {
         let (Some(first), true) = (descriptors.pop(), descriptors.is_empty()) else {
             return Err(protocol::malformed("a hello without its pidfd"));
         };
-        // The pidfd must name the process Yuna started, unreaped so far: never another process's.
+        // The pidfd must name the process Yuna started, never another one. Both name none once it was
+        // reaped, which may come first: one that the kernel refuses the namespaces ends right after its
+        // hello. Yuna's own is read last, so that an end between the two reads is not taken for another
+        // process.
         let named = pid_of_pidfd(first.as_fd())?;
-        match &mut self.first.0 {
-            Some(known) if named == Some(known.pid) => known.greeted = true,
-            known => {
-                let started = known.as_ref().map(|known| known.pid);
-                return Err(protocol::malformed(format!(
-                    "its hello's pidfd is not of the process Yuna started: {named:?}, where Yuna \
-                     started {started:?}"
-                )));
-            }
+        let Some(known) = &mut self.first.0 else {
+            return Err(protocol::malformed("its first process is not known"));
+        };
+        if named != Some(known.pid)
+            && !(named.is_none() && pid_of_pidfd(known.pidfd.as_fd())?.is_none())
+        {
+            return Err(protocol::malformed(format!(
+                "its hello's pidfd is not of the process Yuna started: {named:?}, where Yuna \
+                 started {}",
+                known.pid
+            )));
         }
+        known.greeted = true;
         Ok(())
     }
 

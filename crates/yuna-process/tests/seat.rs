@@ -99,7 +99,11 @@ impl Seat {
     }
 
     fn start_with_init(init: &Path, wanted: Containment) -> std::io::Result<Seat> {
-        let mut start = SeatStart::begin(init, wanted)?;
+        Seat::started(SeatStart::begin(init, wanted)?)
+    }
+
+    /// The seat of `start`, once it runs.
+    fn started(mut start: SeatStart) -> std::io::Result<Seat> {
         let mut deadline = Instant::now() + START_BOUND;
         loop {
             start = match start.advance()? {
@@ -1686,9 +1690,9 @@ fn a_programs_ambient_capabilities_are_cleared() {
     }
 }
 
-/// Runs a helper that starts a namespace seat under `wrapper`, which makes the kernel refuse a
-/// step: the seat runs in tree mode, and says why, which `expected` is part of.
-fn a_refusal_gives_a_tree_seat(wrapper: &[OsString], expected: &str) {
+/// Runs a helper of `role` that starts a namespace seat under `wrapper`, which makes the kernel refuse
+/// a step: the seat runs in tree mode, and says why, which `expected` is part of.
+fn a_refusal_gives_a_tree_seat(role: &str, wrapper: &[OsString], expected: &str) {
     // `unshare` and its options alone, without the command it runs.
     let options: Vec<OsString> = wrapper[1..]
         .iter()
@@ -1698,7 +1702,7 @@ fn a_refusal_gives_a_tree_seat(wrapper: &[OsString], expected: &str) {
     if !unshare_works(&options) {
         return;
     }
-    let mut helper = Helper::start("refused", wrapper);
+    let mut helper = Helper::start(role, wrapper);
     let lines = helper.lines().expect("the helper's seat");
     let value = |wanted: &str| {
         lines
@@ -1712,18 +1716,28 @@ fn a_refusal_gives_a_tree_seat(wrapper: &[OsString], expected: &str) {
     assert_eq!(value("second-refusal"), value("refusal"), "{lines:?}");
 }
 
-#[test]
-fn a_kernel_that_refuses_a_user_namespace_gives_a_tree_seat_that_says_why() {
-    // No user namespace may be made inside this one.
-    let wrapper: Vec<OsString> = vec![
+/// What runs a command in a user namespace where no other may be made.
+fn without_user_namespaces() -> Vec<OsString> {
+    vec![
         unshare().into_os_string(),
         "--user".into(),
         "--map-root-user".into(),
         "sh".into(),
         "-c".into(),
         "echo 0 > /proc/sys/user/max_user_namespaces && exec \"$0\" \"$@\"".into(),
-    ];
-    a_refusal_gives_a_tree_seat(&wrapper, "unshare");
+    ]
+}
+
+#[test]
+fn a_kernel_that_refuses_a_user_namespace_gives_a_tree_seat_that_says_why() {
+    a_refusal_gives_a_tree_seat("refused", &without_user_namespaces(), "unshare");
+}
+
+/// Yuna reaps every child as it ends, and a refused init ends at once: its hello may be read only then
+/// (issue #106).
+#[test]
+fn a_refused_init_reaped_before_its_hello_is_read_gives_a_tree_seat_too() {
+    a_refusal_gives_a_tree_seat("refused-reaped", &without_user_namespaces(), "unshare");
 }
 
 #[test]
@@ -1749,7 +1763,7 @@ fn a_kernel_that_refuses_a_proc_mount_gives_a_tree_seat_that_says_why() {
         )
         .into(),
     ];
-    a_refusal_gives_a_tree_seat(&wrapper, "pid 1");
+    a_refusal_gives_a_tree_seat("refused", &wrapper, "pid 1");
 }
 
 /// Not a test of its own: the "Yuna" the tests above run, as the role [`HELPER_ROLE`] names.
@@ -1767,7 +1781,11 @@ fn helper() {
         "seat namespace" => helper_seat(Containment::Namespace),
         "seat tree" => helper_seat(Containment::Tree),
         "capamb" => helper_capamb(),
-        "refused" => helper_refused(),
+        "refused" => helper_refused(
+            Seat::start_with_init(Path::new(INIT), Containment::Namespace)
+                .expect("the seat starts"),
+        ),
+        "refused-reaped" => helper_refused(start_reaped_before_it_is_read()),
         "fake-init malformed" => helper_fake_init(FakeInit::Malformed),
         "fake-init oversized" => helper_fake_init(FakeInit::Oversized),
         "fake-init malformed-with-child" => helper_fake_init(FakeInit::MalformedWithChild),
@@ -1837,9 +1855,7 @@ fn helper_capamb() -> Option<Seat> {
 
 /// Starts a namespace seat where the kernel refuses a step, and prints how it is contained, and
 /// why.
-fn helper_refused() -> Option<Seat> {
-    let mut seat =
-        Seat::start_with_init(Path::new(INIT), Containment::Namespace).expect("the seat starts");
+fn helper_refused(mut seat: Seat) -> Option<Seat> {
     let containment = match seat.containment() {
         Containment::Namespace => "namespace",
         Containment::Tree => "tree",
@@ -1861,6 +1877,21 @@ fn helper_refused() -> Option<Seat> {
         Seat::start_with_init(Path::new(INIT), Containment::Namespace).expect("the seat starts");
     println!("second-refusal {}", second.refusal().unwrap_or(""));
     Some(second)
+}
+
+/// Starts a namespace seat, whose init has ended and is reaped before anything it said is read. For a
+/// helper alone: it reaps any child of the process.
+fn start_reaped_before_it_is_read() -> Seat {
+    let deadline = Instant::now() + BOUND;
+    let start = SeatStart::begin(Path::new(INIT), Containment::Namespace).expect("the init runs");
+    while !matches!(
+        rustix::process::wait(rustix::process::WaitOptions::NOHANG),
+        Ok(Some(_))
+    ) {
+        assert!(Instant::now() < deadline, "the refused init did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Seat::started(start).expect("the seat starts")
 }
 
 /// The tag of the protocol's `Started`, alone: a message cut short.
