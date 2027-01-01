@@ -874,6 +874,12 @@ Yuna's code were not traced, but where one is named.
   code gave 215,311 to 218,513; it passed when run again. Not known: whether the machine or the count moves it, and whether it is LLVM's work at the start, as
   for `partial` ([the figures](measurements.md#the-chance-in-partial-instructions-a-frame-2026-12-29)). To measure as
   `partial` was, before its count is repeated.
+- And its `partial: instructions a frame` twice in a row on 2027-01-01, on M2.13's closing request, which draws nothing otherwise: 218,373 and 218,061 for
+  216,261 and 216,378, 1,600 allowed. The request against `main` alone, each on both sides in turn, on ten of CI's machines: 218,323 and
+  218,128 on average, where one program goes from 217,499 to 219,223 by machine. It is the baseline `18c18d1` that moves, from 216,261 to 218,850 over
+  six machines; why is not known, nor was it for [the one before](measurements.md#the-chance-in-partial-instructions-a-frame-2026-12-29). The median
+  of nine counts does not hold that in: to measure before M2.16, whose gains are judged by this figure. Until then, such a failure is compared with `main`,
+  then run again.
 - A push that moves the parity baseline has each machine of the `parity` job build and run a third side,
   and a figure called worse the push before; neither has been timed since the scenarios are spread over
   several machines. The job's timeout stays at 60 minutes, the owner's choice of 2026-12-28.
