@@ -964,6 +964,9 @@ name = "yuna-kms"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "tracing",
+ "yuna-output",
+ "yuna-types",
 ]
 
 [[package]]

@@ -334,6 +334,12 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
   output is late. Paid with the first real screen (Stage 2b).
 
+- Lighting a monitor, changing its mode or turning it off stops Yuna's loop until the kernel is done, a second or more
+  (`yuna-kms`, `Commit::Settle`): every other output waits meanwhile. No program runs on it yet. Paid with the display's own
+  thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
+- While another program has the display, each change is still drawn, then lost (`showing.rs`, `frame_not_wanted`): a video on Yuna would take the GPU
+  from what runs on another console. Paid with the session's pauses ([M2.32](plan/m2.32-the-session-and-the-keeper.md)), which stop all drawing.
+
 ## The rest auditor
 
 - The rest auditor's command is the start option `--rest-audit` until Hollow's interface,
@@ -544,6 +550,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   CI's machines have none for the tests: the group's own story, in `tests/mcp.rs`, is skipped there,
   saying so, and runs on a desktop. A program of the user's may also leave its group, which is a
   bound on accidents, not on malice. Kept: only systemd may make a group.
+- A seat's init killed between its readiness and Yuna's reading of it leaves a seat that is taken for started until its next request, which fails. If its first
+  program is bound in memory, systemd is asked meanwhile for a group around a pid that may name nothing, or another process of the user's
+  (`crates/yuna-mcp/src/programs/asked.rs`). Found by reading, never seen. To weigh at Stage 2b, with the session's own start of programs.
 - **An init reads its programs' trees by walks of `/proc`** (`yuna-process`'s `tree.rs`), a guardian's 2 s
   at most, during which the calls behind a `stop` or a `freeze` wait. They go through each process's
   `children` file, and a signal's last walk through the whole of `/proc`, the machine's in tree mode,
