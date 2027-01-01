@@ -9,6 +9,41 @@ an RX 6900 XT; from then on, a Ryzen 7 7800X3D and an RX 9070 XT
 ([ADR-0200](adr/0200-the-high-tier-moves-to-a-ryzen-7-7800x3d-and-an-rx-9070-xt.md)). A time
 measured on one is never compared with a time measured on the other.
 
+## M2.29 — The agents' server on uwui's D-Bus (2026-12-31)
+
+`nix develop .#parity -c references/dbus/cost.sh`: instructions and allocations of one message of a walk, on the client that Yuna had
+and on `uwui-dbus` at `0f93b231`. `ask` writes a call, the others read an application's reply, `children` one of 100 children:
+
+| Message | Instructions, former client | `uwui-dbus` | Change | Allocations, former client | `uwui-dbus` |
+|---|---:|---:|---:|---:|---:|
+| `ask` | 15,099 | 14,682 | −2.8 % | 20 | 16 |
+| `role` | 12,898 | 12,310 | −4.6 % | 12 | 11 |
+| `state` | 14,070 | 14,292 | +1.6 % | 13 | 14 |
+| `name` | 14,319 | 13,805 | −3.6 % | 13 | 14 |
+| `children` | 257,660 | 387,112 | +50.2 % | 224 | 330 |
+
+A list of children costs some 1,300 instructions more for each, since a body is read whole before it is given its types, which is what
+bounds it. A walk makes three calls a node, some 80,000 instructions: it is 1.5 % of them.
+
+`target/release/examples/instances --phase start`, 20 cold and 20 warm starts, without and with `--gpu`, at `89bf78e5`, on the high tier's
+desktop, the other sessions paused (2027-01-01). Three of the four readings were quiet, other programs taking 1.4 to 1.8 cores; the warm starts
+on lavapipe were disturbed, by 4 cores. At the longest or the most, in ms from the spawn and in MiB at rest:
+
+| Start | `seat create`'s reply | First frame | Own memory | Of it anonymous | GPU's |
+|---|---:|---:|---:|---:|---:|
+| lavapipe, cold | 56.0 | 87.0 | 64.3 | 27.0 | none |
+| lavapipe, warm, disturbed | 44.4 | 69.3 | 53.3 | 20.3 | none |
+| GPU, cold | 57.2 | 75.8 | 23.5 | 7.0 | 23.6 |
+| GPU, warm | 45.2 | 56.7 | 17.5 | 6.3 | 23.6 |
+
+Every budget of a start at 1080p holds. The own memory was read while six to nine other processes mapped the same Mesa, which the budget asks
+for without: shared pages are left out, and it may be higher alone; the anonymous memory and the GPU's do not depend on it. The evening
+before, it was 90.0 MiB at the most on lavapipe and 43.4 on the GPU, within the budgets too; why it was more was not looked for. Under a load of 8 to 12 cores the first frame took up to 176 ms on lavapipe and
+336 on the GPU. No bus runs before a program asks for accessibility.
+
+`--phase soak`, ten `yuna mcp` with a seat and Alacritty each, 300 s at rest: nothing grew. The seats' Yunas held 308.2 MiB of their own
+at first and 302.5 at the end. Not measured: the memory of a seat while its buses run.
+
 ## M2.17 — Yuna's memory at rest on lavapipe (2026-12-31)
 
 `yuna --headless --output 3840x2160@120,1`, a release build of the parity shell, each figure of the table on its own machine of

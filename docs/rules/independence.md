@@ -15,6 +15,9 @@ objects that they name.
   its new versions. No milestone under way waits for a replacement (owner).
 - **The references are apart, in `references/`**: a project for each part, with its own `Cargo.lock`, as `fuzz/` is, so that
   neither a program nor Yuna's own lock holds them. The step `references` of the check gives a part and its judge the same bytes.
+- **D-Bus is `uwui-dbus`; zbus is no direct dependency of Yuna's.** `uwui-dbus` still takes its `wire` module, the
+  encoding, until uwui writes its own. `references/dbus` gives Yuna's former client and uwui's the
+  same messages, right and faulty.
 - **X11's wire is `uwui-x11`**, judged beside x11rb in uwui's repository, on real Xwaylands. A request that Yuna's manager
   newly makes is added there first. Refused: a second judge here.
 - **How Yuna's messages work, and where they differ from libwayland on purpose**, has [its page](waylands-wire.md).
@@ -73,6 +76,4 @@ cost; the stop at twice that cost, where the owner decides. What a compositor ch
 
 - **A part that uwui uses too is born in uwui's repository (owner)**, under MIT OR Apache-2.0, in a crate that depends on
   nothing else there. The first project that needs it writes it; the other takes it by an exact commit.
-- **D-Bus starts from Yuna's client, `crates/yuna-mcp/src/dbus` (owner)**, which the owner agreed to publish under that licence.
-  Before the copy, it is compared with the D-Bus libraries, to be sure that nothing comes from them.
 - **Whoever read jay's code for a part does not write that part**: jay is under GPL-3.0-only.

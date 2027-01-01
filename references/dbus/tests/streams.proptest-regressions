@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ef2531b22c9d7dc52459c2b9a801e9da87c2b51a8002a2b81ccea88e0ec8085e # shrinks to sent = [(Names { destination: ":1.0", path: "/a", interface: "a.0", member: "a", sender: None }, [], 0, Index(0), 1, None), (Names { destination: ":1.0", path: "/a", interface: "a.0", member: "_", sender: None }, [], 0, Index(0), 1, Order)], size = 4096

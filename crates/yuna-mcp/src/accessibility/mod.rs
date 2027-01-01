@@ -16,7 +16,7 @@
 //!   does not answer owes.
 //! - `names.rs`: AT-SPI's names of roles and states.
 //!
-//! Everything runs on Yuna's loop, through Yuna's own D-Bus connection to each bus
+//! Everything runs on Yuna's loop, through Yuna's D-Bus connection to each bus
 //! (`crate::dbus`): the sources of each bus (its daemon's pidfd, its address's pipe, its
 //! connection's socket) and the calls' timers only note what came; after each round,
 //! [`Accessibility::service`] reads the buses, answers the toolkits, sends the walks' calls and
@@ -105,7 +105,7 @@ use super::tools::{
     AccessibilityCall, MAX_WAIT, PointerCall, TextBudget, ToolResult, text_block_cost,
 };
 use crate::dbus::{
-    BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, Kind, Message, unix_address,
+    Address, BUS_INTERFACE, BUS_NAME, BUS_PATH, Body, Connection, Kind, Message, connect, explained,
 };
 use aiming::Aiming;
 use bus::{BusFiles, BusKind, START_LIMIT};
@@ -555,7 +555,7 @@ impl Accessibility {
         mut log: impl FnMut(&Path) -> std::io::Result<OwnedFd>,
     ) -> Result<(), String> {
         let accessibility_address =
-            unix_address(&BusFiles::in_folder(folders.accessibility.clone()).socket);
+            Address::unix(BusFiles::in_folder(folders.accessibility.clone()).socket).to_string();
         let absent: Vec<(BusKind, BusFiles)> = [
             (BusKind::Accessibility, folders.accessibility),
             (BusKind::Session, folders.session),
@@ -597,7 +597,7 @@ impl Accessibility {
         environment: BTreeMap<OsString, OsString>,
         log: impl FnOnce(&Path) -> std::io::Result<OwnedFd>,
     ) -> Result<Daemon, String> {
-        let address = unix_address(&files.socket);
+        let address = Address::unix(&files.socket).to_string();
         let started = bus::start(program, kind, &files, &address, environment, log)
             .map_err(|error| format!("{DAEMON} could not start: {error}"))?;
         let number = self.next_bus;
@@ -1066,6 +1066,8 @@ impl Accessibility {
             }
         }
         self.read_bus(seat, kind, outcome);
+        // A connection that failed as it was read gave first what came before: `flush` finds that it
+        // failed, and ends the bus, whose socket may say nothing more.
         self.flush(seat, kind);
     }
 
@@ -1074,39 +1076,38 @@ impl Accessibility {
     fn connect(&mut self, seat: SeatId, kind: BusKind) -> Result<(), String> {
         let daemon = self.buses.get_mut(seat, kind).ok_or("the bus is gone")?;
         let mut connection =
-            Connection::connect(&daemon.files.socket).map_err(|e| e.to_string())?;
+            connect(&Address::unix(&daemon.files.socket)).map_err(|e| explained(&e))?;
         // DBUS_NAME_FLAG_DO_NOT_QUEUE: the name is Yuna's at once, or refused.
-        let request = Body::new("su", &(kind.name(), 4_u32)).map_err(|e| e.to_string())?;
+        let request = Body::new((kind.name(), 4_u32)).map_err(|e| e.to_string())?;
         let name = connection
-            .send(Message::method_call(
+            .send(&Message::method_call(
                 BUS_NAME,
                 BUS_PATH,
                 BUS_INTERFACE,
                 "RequestName",
                 request,
             ))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| explained(&e))?;
         let matched = match kind {
             BusKind::Accessibility => {
-                let rule = Body::new(
-                    "s",
+                let rule = Body::new((
                     "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',\
                      member='NameOwnerChanged'",
-                )
+                ))
                 .map_err(|e| e.to_string())?;
                 let call =
                     Message::method_call(BUS_NAME, BUS_PATH, BUS_INTERFACE, "AddMatch", rule);
-                Some(connection.send(call).map_err(|e| e.to_string())?)
+                Some(connection.send(&call).map_err(|e| explained(&e))?)
             }
             // Nothing on the session bus changes what Yuna answers there.
             BusKind::Session => None,
         };
         let number = daemon.number;
         let wake = Wake::of_seat(Source::AccessibilityBus, seat);
-        let readable = self.watch(&connection.fd(), Ready::ToRead, number, wake)?;
+        let readable = self.watch(&connection, Ready::ToRead, number, wake)?;
         // Left alone, the first source would watch its copy of the socket after the daemon is
         // ended: readable for ever, level-triggered, a loop that never rests.
-        let writable = match self.watch(&connection.fd(), Ready::ToWrite, number, wake) {
+        let writable = match self.watch(&connection, Ready::ToWrite, number, wake) {
             Ok(source) => source,
             Err(error) => {
                 self.handle.remove(readable);
@@ -1147,6 +1148,7 @@ impl Accessibility {
         let messages = match messages {
             Ok(messages) => messages,
             Err(error) => {
+                let error = explained(&error);
                 let reason = format!("Yuna's connection to the {} ended: {error}", kind.words());
                 self.end_bus(seat, kind, reason);
                 return;
@@ -1189,7 +1191,7 @@ impl Accessibility {
                 }
                 if let Some(name) = answer.embedded {
                     tracing::debug!(seat = seat.0, %name, "an application is embedded");
-                    let body = Body::new("s", &name).unwrap_or_default();
+                    let body = Body::new((name.as_str(),)).unwrap_or_default();
                     let call = Message::method_call(
                         BUS_NAME,
                         BUS_PATH,
@@ -1235,6 +1237,8 @@ impl Accessibility {
                     outcome,
                 );
             }
+            // The specification has a message of a kind unknown ignored.
+            _ => {}
         }
     }
 
@@ -1257,7 +1261,8 @@ impl Accessibility {
                 };
                 self.take_reply(seat, BusKind::Session, serial, pending, &message, outcome);
             }
-            Kind::Signal => {}
+            // Signals, and the kinds unknown, which the specification has ignored.
+            _ => {}
         }
     }
 
@@ -1283,9 +1288,9 @@ impl Accessibility {
                     return;
                 };
                 let pid = reply
-                    .body::<u32>("u")
+                    .body::<(u32,)>()
                     .ok()
-                    .and_then(|pid| i32::try_from(pid).ok());
+                    .and_then(|(pid,)| i32::try_from(pid).ok());
                 if pid.is_none() {
                     tracing::warn!(%name, error = %reply.error_text(), "an application's process is unknown");
                 }
@@ -1328,9 +1333,9 @@ impl Accessibility {
         let Some(daemon) = self.buses.get_mut(seat, kind) else {
             return;
         };
-        match reply.body::<u32>("u") {
+        match reply.body::<(u32,)>() {
             // DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER.
-            Ok(1) => {
+            Ok((1,)) => {
                 if let Stage::Connecting(_) = daemon.stage {
                     let Stage::Connecting(link) =
                         std::mem::replace(&mut daemon.stage, Stage::Ending)
@@ -1428,6 +1433,7 @@ impl Accessibility {
             return;
         };
         if let Err(error) = link.connection.flush() {
+            let error = explained(&error);
             let reason = format!("Yuna's connection to the {} ended: {error}", kind.words());
             self.end_bus(seat, kind, reason);
             return;
@@ -1716,7 +1722,7 @@ fn name_left(signal: &Message) -> Option<String> {
     if !from_bus {
         return None;
     }
-    let (name, _old, new) = signal.body::<(String, String, String)>("sss").ok()?;
+    let (name, _old, new) = signal.body::<(String, String, String)>().ok()?;
     new.is_empty().then_some(name)
 }
 
@@ -1726,10 +1732,10 @@ fn send(daemon: &mut Daemon, message: Message) -> Option<u32> {
     let (Stage::Connecting(link) | Stage::Ready(link)) = &mut daemon.stage else {
         return None;
     };
-    match link.connection.send(message) {
+    match link.connection.send(&message) {
         Ok(serial) => Some(serial),
         Err(error) => {
-            tracing::warn!(%error, "a message to the seat's {} is dropped", daemon.kind.words());
+            tracing::warn!(error = %explained(&error), "a message to the seat's {} is dropped", daemon.kind.words());
             None
         }
     }

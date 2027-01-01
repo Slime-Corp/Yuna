@@ -119,7 +119,7 @@ wayland-protocols-misc = { owner = "yuna-wayland" }
 wayland-protocols-wlr = { owner = "yuna-wayland", transitional = "yuna-core" }
 uwui-kdl = { owner = "yuna-config" }
 uwui-x11 = { owner = "yuna-xwm" }
-zbus = { owner = "yuna-mcp" }
+uwui-dbus = { owner = "yuna-mcp" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
 ash = { owner = "yuna-render" }
 # Opens libgbm and libudev as a real screen is opened (docs/rules/the-kernels-display.md).

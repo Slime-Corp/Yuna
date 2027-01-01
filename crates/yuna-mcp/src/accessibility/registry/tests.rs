@@ -1,10 +1,8 @@
 //! Yuna's registry answers each call toolkits make of it, at once, with the signature each
 //! toolkit checks, through its messages' bytes as the bus carries them.
 
-use zbus::wire::{OwnedObjectPath, OwnedVariant, Variant};
-
 use super::*;
-use crate::dbus::{Body, Kind, Message, NO_REPLY_EXPECTED};
+use crate::dbus::NO_REPLY_EXPECTED;
 
 const OWN: &str = ":1.0";
 
@@ -26,15 +24,12 @@ fn read(reply: Option<Message>) -> Message {
     Message::decode(&reply.encode(11).expect("encoded")).expect("decoded")
 }
 
-fn reference(name: &str, path: &str) -> (String, OwnedObjectPath) {
-    (
-        name.to_owned(),
-        OwnedObjectPath::try_from(path).expect("a path"),
-    )
+fn reference(name: &str, path: &str) -> (String, ObjectPath) {
+    (name.to_owned(), ObjectPath::new(path).expect("a path"))
 }
 
 fn embed(registry: &mut Registry, name: &str) -> Answer {
-    let body = Body::new("(so)", &reference(name, ROOT_PATH)).unwrap();
+    let body = Body::new((reference(name, ROOT_PATH),)).unwrap();
     registry.answer(
         &call(name, ROOT_PATH, "org.a11y.atspi.Socket", "Embed", body),
         OWN,
@@ -59,13 +54,13 @@ fn an_application_embeds_and_is_the_roots_child_until_it_leaves() {
     let reply = read(answer.reply);
     assert_eq!(reply.kind, Kind::MethodReturn);
     assert_eq!(
-        reply.body::<(String, OwnedObjectPath)>("(so)").unwrap(),
+        reply.body::<((String, ObjectPath),)>().unwrap().0,
         reference(OWN, ROOT_PATH)
     );
     assert_eq!(registry.generation(), 1);
 
     // An empty name is the sender's, as registryd takes it.
-    let body = Body::new("(so)", &reference("", "/org/a11y/atspi/accessible/root")).unwrap();
+    let body = Body::new((reference("", "/org/a11y/atspi/accessible/root"),)).unwrap();
     registry.answer(
         &call(":1.5", ROOT_PATH, "org.a11y.atspi.Socket", "Embed", body),
         OWN,
@@ -79,9 +74,7 @@ fn an_application_embeds_and_is_the_roots_child_until_it_leaves() {
             .reply,
     );
     assert_eq!(
-        children
-            .body::<Vec<(String, OwnedObjectPath)>>("a(so)")
-            .unwrap(),
+        children.body::<(Vec<(String, ObjectPath)>,)>().unwrap().0,
         [reference(":1.4", ROOT_PATH), reference(":1.5", ROOT_PATH)]
     );
     let count = read(
@@ -92,16 +85,16 @@ fn an_application_embeds_and_is_the_roots_child_until_it_leaves() {
                     ROOT_PATH,
                     PROPERTIES,
                     "Get",
-                    Body::new("ss", &(ACCESSIBLE, "ChildCount")).unwrap(),
+                    Body::new((ACCESSIBLE, "ChildCount")).unwrap(),
                 ),
                 OWN,
             )
             .reply,
     );
-    let count: OwnedVariant = count.body("v").unwrap();
-    assert_eq!(*count, Variant::I32(2));
+    let (count,): (Variant,) = count.body().unwrap();
+    assert_eq!(count, Variant::new(2_i32));
 
-    let body = Body::new("(so)", &reference(":1.4", ROOT_PATH)).unwrap();
+    let body = Body::new((reference(":1.4", ROOT_PATH),)).unwrap();
     registry.answer(
         &call(":1.4", ROOT_PATH, "org.a11y.atspi.Socket", "Unembed", body),
         OWN,
@@ -142,8 +135,9 @@ fn no_listener_is_told_and_keys_are_answered_at_once() {
     assert_eq!(events.signature(), "a(ss)");
     assert!(
         events
-            .body::<Vec<(String, String)>>("a(ss)")
+            .body::<(Vec<(String, String)>,)>()
             .unwrap()
+            .0
             .is_empty()
     );
 
@@ -166,11 +160,7 @@ fn no_listener_is_told_and_keys_are_answered_at_once() {
     assert_eq!(listeners.signature(), "a(souua(iisi)u(bbb))");
     // The ATK bridge checks only that it starts with `a(s`.
     assert!(listeners.signature().starts_with("a(s"));
-    let key = Body::new(
-        "(uiuuisb)",
-        &(0_u32, 65_i32, 38_u32, 0_u32, 0_i32, "a", true),
-    )
-    .unwrap();
+    let key = Body::new(((0_u32, 65_i32, 38_u32, 0_u32, 0_i32, "a", true),)).unwrap();
     let consumed = read(
         registry
             .answer(
@@ -179,7 +169,7 @@ fn no_listener_is_told_and_keys_are_answered_at_once() {
             )
             .reply,
     );
-    assert_eq!(consumed.body::<bool>("b"), Ok(false));
+    assert_eq!(consumed.body::<(bool,)>(), Ok((false,)));
     let generate = read(
         registry
             .answer(
@@ -225,7 +215,7 @@ fn the_root_answers_as_registryds_and_the_rest_is_an_error() {
             )
             .reply,
     );
-    assert_eq!(role.body::<u32>("u"), Ok(14));
+    assert_eq!(role.body::<(u32,)>(), Ok((14,)));
     let name = read(
         registry
             .answer(
@@ -234,14 +224,14 @@ fn the_root_answers_as_registryds_and_the_rest_is_an_error() {
                     ROOT_PATH,
                     PROPERTIES,
                     "Get",
-                    Body::new("ss", &(ACCESSIBLE, "Name")).unwrap(),
+                    Body::new((ACCESSIBLE, "Name")).unwrap(),
                 ),
                 OWN,
             )
             .reply,
     );
-    let name: OwnedVariant = name.body("v").unwrap();
-    assert_eq!(*name, Variant::from("main"));
+    let (name,): (Variant,) = name.body().unwrap();
+    assert_eq!(name, Variant::new("main"));
     let all = read(
         registry
             .answer(
@@ -250,7 +240,7 @@ fn the_root_answers_as_registryds_and_the_rest_is_an_error() {
                     ROOT_PATH,
                     PROPERTIES,
                     "GetAll",
-                    Body::new("s", APPLICATION).unwrap(),
+                    Body::new((APPLICATION,)).unwrap(),
                 ),
                 OWN,
             )
@@ -299,7 +289,7 @@ fn the_root_answers_as_registryds_and_the_rest_is_an_error() {
         "/org/a11y/atspi/registry",
         "org.a11y.atspi.Registry",
         "DeregisterApplication",
-        Body::new("s", ":1.4").unwrap(),
+        Body::new((":1.4",)).unwrap(),
     );
     leaving.flags |= NO_REPLY_EXPECTED;
     assert!(registry.answer(&leaving, OWN).reply.is_none());
@@ -333,7 +323,7 @@ fn embedding_is_bounded_and_checked() {
         ROOT_PATH,
         "org.a11y.atspi.Socket",
         "Embed",
-        Body::new("s", "x").unwrap(),
+        Body::new(("x",)).unwrap(),
     );
     let answer = registry.answer(&malformed, OWN);
     assert!(answer.embedded.is_none());
@@ -358,7 +348,7 @@ fn a_root_past_the_bound_of_a_path_is_refused() {
 
 /// `Socket.<member>((so))` from `sender`, naming `named`'s application at `root`.
 fn socket_call(sender: &str, member: &str, named: &str, root: &str) -> Message {
-    let body = Body::new("(so)", &reference(named, root)).unwrap();
+    let body = Body::new((reference(named, root),)).unwrap();
     call(sender, ROOT_PATH, "org.a11y.atspi.Socket", member, body)
 }
 
@@ -421,7 +411,7 @@ fn an_application_is_the_connection_that_embeds_it() {
         "/org/a11y/atspi/registry",
         "org.a11y.atspi.Registry",
         "DeregisterApplication",
-        Body::new("s", ":1.4").unwrap(),
+        Body::new((":1.4",)).unwrap(),
     );
     deregister.flags |= NO_REPLY_EXPECTED;
     assert!(registry.answer(&deregister, OWN).reply.is_none());
@@ -442,4 +432,82 @@ fn the_wake_of_an_application_is_kept_with_it() {
     registry.woken(":1.4", now);
     assert_eq!(registry.apps()[0].woken_at, Some(now));
     assert_eq!(registry.apps()[1].woken_at, None);
+}
+
+/// Each answer of the registry goes byte for byte as recorded: toolkits check its signatures. Left out:
+/// the properties asked together, in no order, and `Version`, which changes with Yuna's.
+#[test]
+fn the_registrys_answers_go_as_recorded() {
+    let mut registry = Registry::default();
+    let null = || Body::new((reference("", ROOT_PATH),)).unwrap();
+    let text = |text: &str| Body::new((text,)).unwrap();
+    let property = |name: &str| Body::new((ACCESSIBLE, name)).unwrap();
+    let index = |index: i32| Body::new((index,)).unwrap();
+    let asked = [
+        (ROOT_PATH, SOCKET, "Embed", null()),
+        (ROOT_PATH, PEER, "Ping", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetChildren", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetChildAtIndex", index(0)),
+        (ROOT_PATH, ACCESSIBLE, "GetChildAtIndex", index(9)),
+        (ROOT_PATH, ACCESSIBLE, "GetIndexInParent", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetRelationSet", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetRole", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetRoleName", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetState", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetAttributes", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetApplication", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "GetInterfaces", Body::empty()),
+        (ROOT_PATH, ACCESSIBLE, "Missing", Body::empty()),
+        (ROOT_PATH, PROPERTIES, "Get", property("Name")),
+        (ROOT_PATH, PROPERTIES, "Get", property("Description")),
+        (ROOT_PATH, PROPERTIES, "Get", property("Parent")),
+        (ROOT_PATH, PROPERTIES, "Get", property("ChildCount")),
+        (ROOT_PATH, PROPERTIES, "Get", property("Missing")),
+        (ROOT_PATH, PROPERTIES, "GetAll", text("a.b")),
+        (
+            REGISTRY_PATH,
+            REGISTRY,
+            "GetRegisteredEvents",
+            Body::empty(),
+        ),
+        (REGISTRY_PATH, REGISTRY, "RegisterEvent", text("object:")),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "NotifyListenersSync",
+            Body::empty(),
+        ),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "GetKeystrokeListeners",
+            Body::empty(),
+        ),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "GetDeviceEventListeners",
+            Body::empty(),
+        ),
+        (
+            CONTROLLER_PATH,
+            CONTROLLER,
+            "GenerateMouseEvent",
+            Body::empty(),
+        ),
+        (CACHE_PATH, CACHE, "GetItems", Body::empty()),
+        (ROOT_PATH, SOCKET, "Unembed", null()),
+    ];
+    let answers: Vec<(String, Message)> = asked
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (path, interface, member, body))| {
+            let answer = registry.answer(&call(":1.4", path, interface, member, body), OWN);
+            (
+                format!("registry {rank} {member}"),
+                answer.reply.expect("a reply"),
+            )
+        })
+        .collect();
+    crate::dbus::tests::assert_sent_as_recorded(&answers);
 }

@@ -22,8 +22,10 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 yuna-config = { path = "../crates/yuna-config" }
 yuna-core = { path = "../crates/yuna-core" }
-yuna-mcp = { path = "../crates/yuna-mcp" }
 yuna-socket = { path = "../crates/yuna-socket" }
+# The client of D-Bus of Yuna's agents' server, at the commit of Yuna's own Cargo.toml: uwui runs its targets by hand
+# alone, Yuna every week.
+uwui-dbus = { git = "https://github.com/Slime-Corp/uwui", rev = "0f93b2317820bf6e123a9e293c9bf3f5c021ce26" }
 # What the tests' clients name, in Yuna's versions and features: the target `input_whole` drives
 # Yuna with those clients.
 rustix = { version = "1.1.6", features = ["use-libc-auxv", "net"] }

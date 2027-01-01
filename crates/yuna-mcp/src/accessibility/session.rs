@@ -23,11 +23,9 @@
 
 use std::collections::HashMap;
 
-use zbus::wire::Variant;
-
 use crate::dbus::{
-    Body, FAILED, INVALID_ARGS, Kind, Message, PROPERTY_READ_ONLY, UNKNOWN_INTERFACE,
-    UNKNOWN_METHOD, UNKNOWN_OBJECT, UNKNOWN_PROPERTY,
+    Body, Kind, Message, PROPERTY_READ_ONLY, Refusal, UNKNOWN_INTERFACE, UNKNOWN_METHOD,
+    UNKNOWN_OBJECT, UNKNOWN_PROPERTY, Variant, asked, encoded,
 };
 
 /// The name Yuna owns on each seat's session bus.
@@ -55,7 +53,7 @@ pub(super) fn answer(call: &Message, accessibility_address: &str) -> Option<Mess
     let member = call.member.as_deref().unwrap_or_default();
     let reply = match (path, interface, member) {
         (_, PEER, "Ping") => Ok(Body::empty()),
-        (OBJECT_PATH, BUS, "GetAddress") => encoded("s", accessibility_address),
+        (OBJECT_PATH, BUS, "GetAddress") => encoded((accessibility_address,)),
         (OBJECT_PATH, PROPERTIES, "Get") => property(call),
         (OBJECT_PATH, PROPERTIES, "GetAll") => properties(call),
         (OBJECT_PATH, PROPERTIES, "Set") => Err((
@@ -88,10 +86,8 @@ pub(super) fn answer(call: &Message, accessibility_address: &str) -> Option<Mess
 }
 
 /// One property, as `Properties.Get(ss)` asks.
-fn property(call: &Message) -> Result<Body, (&'static str, String)> {
-    let (interface, name) = call
-        .body::<(String, String)>("ss")
-        .map_err(|e| (INVALID_ARGS, e.to_string()))?;
+fn property(call: &Message) -> Result<Body, Refusal> {
+    let (interface, name) = asked::<(String, String)>(call)?;
     match interface.as_str() {
         STATUS => {}
         BUS => return Err(no_property(&interface, &name)),
@@ -101,53 +97,41 @@ fn property(call: &Message) -> Result<Body, (&'static str, String)> {
         .into_iter()
         .find(|(known, _)| *known == name)
         .ok_or_else(|| no_property(&interface, &name))?;
-    encoded("v", &Variant::from(value))
+    encoded((Variant::new(value),))
 }
 
 /// Every property of an interface, as `Properties.GetAll(s)` asks.
-fn properties(call: &Message) -> Result<Body, (&'static str, String)> {
-    let interface = call
-        .body::<String>("s")
-        .map_err(|e| (INVALID_ARGS, e.to_string()))?;
-    let properties: HashMap<&str, Variant<'_>> = match interface.as_str() {
+fn properties(call: &Message) -> Result<Body, Refusal> {
+    let (interface,) = asked::<(String,)>(call)?;
+    let properties: HashMap<&str, Variant> = match interface.as_str() {
         STATUS => STATUS_PROPERTIES
             .into_iter()
-            .map(|(name, value)| (name, Variant::from(value)))
+            .map(|(name, value)| (name, Variant::new(value)))
             .collect(),
         BUS => HashMap::new(),
         _ => return Err(no_interface(&interface)),
     };
-    encoded("a{sv}", &properties)
+    encoded((properties,))
 }
 
-fn no_interface(interface: &str) -> (&'static str, String) {
+fn no_interface(interface: &str) -> Refusal {
     (
         UNKNOWN_INTERFACE,
         format!("Yuna's {OBJECT_PATH} has no interface {interface}"),
     )
 }
 
-fn no_property(interface: &str, name: &str) -> (&'static str, String) {
+fn no_property(interface: &str, name: &str) -> Refusal {
     (
         UNKNOWN_PROPERTY,
         format!("{interface} has no property {name}"),
     )
 }
 
-/// `value` as a body of `signature`; an encoding that fails is the call's failure.
-fn encoded<T: serde::Serialize + ?Sized>(
-    signature: &str,
-    value: &T,
-) -> Result<Body, (&'static str, String)> {
-    Body::new(signature, value).map_err(|e| (FAILED, e.to_string()))
-}
-
 #[cfg(test)]
 mod tests {
-    use zbus::wire::OwnedVariant;
-
     use super::*;
-    use crate::dbus::NO_REPLY_EXPECTED;
+    use crate::dbus::{INVALID_ARGS, NO_REPLY_EXPECTED};
 
     const ADDRESS: &str = "unix:path=/run/user/1000/yuna-mcp-7/seat-2.a11y/bus";
 
@@ -166,7 +150,7 @@ mod tests {
     }
 
     fn get(interface: &str, name: &str) -> Message {
-        let body = Body::new("ss", &(interface, name)).expect("a body");
+        let body = Body::new((interface, name)).expect("a body");
         read(answer(&call(OBJECT_PATH, PROPERTIES, "Get", body), ADDRESS))
     }
 
@@ -181,12 +165,12 @@ mod tests {
     fn get_says_accessibility_is_on_and_a_screen_reader_runs() {
         let enabled = get(STATUS, "IsEnabled");
         assert_eq!(enabled.kind, Kind::MethodReturn);
-        let value = enabled.body::<OwnedVariant>("v").expect("a variant");
-        assert_eq!(*value, Variant::from(true));
-        let reader = get(STATUS, "ScreenReaderEnabled")
-            .body::<OwnedVariant>("v")
+        let (value,) = enabled.body::<(Variant,)>().expect("a variant");
+        assert_eq!(value, Variant::new(true));
+        let (reader,) = get(STATUS, "ScreenReaderEnabled")
+            .body::<(Variant,)>()
             .expect("a variant");
-        assert_eq!(*reader, Variant::from(true));
+        assert_eq!(reader, Variant::new(true));
         assert_eq!(
             error_name(&get(STATUS, "Elsewhere")),
             Some(UNKNOWN_PROPERTY)
@@ -197,7 +181,7 @@ mod tests {
             Some(UNKNOWN_INTERFACE)
         );
         // A body of the wrong signature is refused for its arguments.
-        let wrong = Body::new("s", STATUS).expect("a body");
+        let wrong = Body::new((STATUS,)).expect("a body");
         let reply = read(answer(
             &call(OBJECT_PATH, PROPERTIES, "Get", wrong),
             ADDRESS,
@@ -210,20 +194,20 @@ mod tests {
     #[test]
     fn get_all_gives_the_status_whole() {
         let get_all = |interface: &str| {
-            let body = Body::new("s", interface).expect("a body");
+            let body = Body::new((interface,)).expect("a body");
             read(answer(
                 &call(OBJECT_PATH, PROPERTIES, "GetAll", body),
                 ADDRESS,
             ))
         };
-        let status = get_all(STATUS)
-            .body::<HashMap<String, OwnedVariant>>("a{sv}")
+        let (status,) = get_all(STATUS)
+            .body::<(HashMap<String, Variant>,)>()
             .expect("a dictionary");
         assert_eq!(status.len(), 2, "{status:?}");
-        assert_eq!(*status["IsEnabled"], Variant::from(true));
-        assert_eq!(*status["ScreenReaderEnabled"], Variant::from(true));
-        let bus = get_all(BUS)
-            .body::<HashMap<String, OwnedVariant>>("a{sv}")
+        assert_eq!(status["IsEnabled"], Variant::new(true));
+        assert_eq!(status["ScreenReaderEnabled"], Variant::new(true));
+        let (bus,) = get_all(BUS)
+            .body::<(HashMap<String, Variant>,)>()
             .expect("a dictionary");
         assert!(bus.is_empty(), "{bus:?}");
         assert_eq!(
@@ -235,7 +219,7 @@ mod tests {
     /// No program turns accessibility off, or on, for the others: `Set` is refused.
     #[test]
     fn set_is_refused() {
-        let body = Body::new("ssv", &(STATUS, "IsEnabled", Variant::from(false))).expect("a body");
+        let body = Body::new((STATUS, "IsEnabled", Variant::new(false))).expect("a body");
         let reply = read(answer(&call(OBJECT_PATH, PROPERTIES, "Set", body), ADDRESS));
         assert_eq!(error_name(&reply), Some(PROPERTY_READ_ONLY));
         assert!(
@@ -252,7 +236,7 @@ mod tests {
             ADDRESS,
         ));
         assert_eq!(reply.kind, Kind::MethodReturn);
-        assert_eq!(reply.body::<String>("s").expect("a string"), ADDRESS);
+        assert_eq!(reply.body::<(String,)>().expect("a string").0, ADDRESS);
     }
 
     /// A method, an interface or an object Yuna does not have is refused with the error that
@@ -309,5 +293,28 @@ mod tests {
         assert!(answer(&returned, ADDRESS).is_none());
         let signal = Message::signal(OBJECT_PATH, STATUS, "Changed", Body::empty());
         assert!(answer(&signal, ADDRESS).is_none());
+    }
+
+    /// Each answer goes byte for byte as recorded, but for the two properties asked together, in no
+    /// order.
+    #[test]
+    fn the_status_goes_as_recorded() {
+        let property = |name: &str| Body::new((STATUS, name)).expect("a body");
+        let asked = [
+            (PEER, "Ping", Body::empty()),
+            (BUS, "GetAddress", Body::empty()),
+            (PROPERTIES, "Get", property("IsEnabled")),
+            (PROPERTIES, "Get", property("Missing")),
+            (PROPERTIES, "GetAll", Body::new((BUS,)).expect("a body")),
+        ];
+        let answers: Vec<(String, Message)> = asked
+            .into_iter()
+            .enumerate()
+            .map(|(rank, (interface, member, body))| {
+                let reply = answer(&call(OBJECT_PATH, interface, member, body), ADDRESS);
+                (format!("status {rank} {member}"), reply.expect("a reply"))
+            })
+            .collect();
+        crate::dbus::tests::assert_sent_as_recorded(&answers);
     }
 }

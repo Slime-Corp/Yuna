@@ -160,10 +160,6 @@ pub use tools::{
 };
 pub use watching::{MAX_WINDOWS_TOLD, QUIET, WATCH};
 
-/// What the fuzz targets call (`fuzz/`): compiled for them alone.
-#[cfg(fuzzing)]
-pub use dbus::fuzzing as dbus_fuzzing;
-
 /// Every tool's definition, as `tools/list` gives it: its name, its description and the schema of
 /// its arguments. What `yuna msg call` reads its command line against.
 pub fn tool_definitions() -> Value {

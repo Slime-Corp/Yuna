@@ -1,0 +1,36 @@
+# The client of D-Bus that Yuna had, on zbus's encoding, beside `uwui-dbus`, which took its place (M2.29): the tests give
+# both the same messages to write, the same bytes to read, right and wrong, and the same bus, and compare
+# (docs/rules/independence.md).
+#
+#   nix develop -c scripts/check.sh only references
+#
+# A project of its own, outside Yuna's workspace, as references/loop is, with its own Cargo.lock, which holds Yuna's
+# versions of the rest: `scripts/check.sh only rules` says when it no longer does.
+[package]
+name = "yuna-dbus-reference"
+description = "Yuna's former client of D-Bus beside uwui's"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+rustix = { version = "1.1.6", features = ["use-libc-auxv", "net", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+tracing = { version = "0.1.44", default-features = false }
+# The commit of Yuna's own Cargo.toml.
+uwui-dbus = { git = "https://github.com/Slime-Corp/uwui", rev = "0f93b2317820bf6e123a9e293c9bf3f5c021ce26" }
+zbus = { version = "6.10.0", default-features = false }
+
+[dev-dependencies]
+rustix = { version = "1.1.6", features = ["event"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+
+[workspace]

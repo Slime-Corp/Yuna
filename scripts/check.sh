@@ -20,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # What Yuna writes itself beside the library that judges it (docs/rules/independence.md).
-REFERENCES=(references/cursor references/kms references/loop references/wayland)
+REFERENCES=(references/cursor references/dbus references/kms references/loop references/wayland)
 
 step() { printf '\n==> %s\n' "$*"; }
 
@@ -113,7 +113,7 @@ check_lints() {
         --features yuna/parity-canary,yuna-layout/parity-canary,yuna-motion/parity-canary \
         -- -D warnings
     # The fuzz targets built from the tests' files: only their weekly run would tell that a change to
-    # them broke one. The others read modules of `yuna-mcp` that `--cfg fuzzing` alone compiles, a flag
+    # them broke one. The others read a module of `uwui-dbus` that `--cfg fuzzing` alone compiles, a flag
     # that would build every dependency again.
     cargo clippy --manifest-path fuzz/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}" \
         --bin configuration --bin edid --bin input --bin input_whole --bin requests --bin wire --locked -- -D warnings

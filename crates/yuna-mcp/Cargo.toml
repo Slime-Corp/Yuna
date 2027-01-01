@@ -9,13 +9,13 @@ publish.workspace = true
 
 [dependencies]
 png.workspace = true
-# The programs' pipes and folders, the D-Bus socket (`net`), and the processes it watches and ends.
-rustix = { workspace = true, features = ["event", "fs", "mm", "net", "pipe", "process", "system", "time"] }
+# The programs' pipes and folders, and the processes it watches and ends.
+rustix = { workspace = true, features = ["event", "fs", "mm", "pipe", "process", "system", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
-# D-Bus's wire format, for the seats' accessibility and session buses (`dbus/`).
-zbus.workspace = true
+# D-Bus, for the seats' accessibility and session buses, and the user's systemd (`dbus/`).
+uwui-dbus.workspace = true
 # The clock's mode, the colours, the workspaces and the refreshes that the core's descriptions name.
 yuna-clock = { path = "../yuna-clock" }
 yuna-colour = { path = "../yuna-colour" }
@@ -33,6 +33,8 @@ yuna-types = { path = "../yuna-types" }
 
 [dev-dependencies]
 proptest.workspace = true
+# A file descriptor sent to Yuna.
+rustix = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

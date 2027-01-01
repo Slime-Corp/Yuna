@@ -33,14 +33,14 @@ use super::names::{self, LOCAL_INTERFACE, LOCAL_PATH, MAX_NAME};
 /// The largest message Yuna sends or reads, header and body: 4 MiB. The accessibility bus refuses
 /// larger ones too (its `max_message_size`), far under the 128 MiB the specification allows, so
 /// that one reply never holds more than Yuna reads at a time.
-pub(crate) const MAX_MESSAGE: usize = 4 << 20;
+pub const MAX_MESSAGE: usize = 4 << 20;
 
 /// The fixed part of a header and the length of its fields' array: what says how long the whole
 /// message is.
-pub(crate) const FRAME_PREFIX: usize = 16;
+pub const FRAME_PREFIX: usize = 16;
 
 /// The flag a call sets when it wants no reply.
-pub(crate) const NO_REPLY_EXPECTED: u8 = 0x1;
+pub const NO_REPLY_EXPECTED: u8 = 0x1;
 
 /// The header's fields, by the codes the specification gives them.
 const PATH: u8 = 1;
@@ -55,7 +55,7 @@ const UNIX_FDS: u8 = 9;
 
 /// What a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     MethodCall,
     MethodReturn,
     Error,
@@ -75,7 +75,7 @@ impl Kind {
 
 /// Why a message could not be encoded or decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MessageError {
+pub enum MessageError {
     /// Longer than [`MAX_MESSAGE`], announced or encoded.
     TooLong(usize),
     /// Malformed: what is wrong.
@@ -129,7 +129,7 @@ fn shown(value: &str) -> String {
 /// carries and which a toolkit checks (GTK 4 expects `Embed`'s reply as `((so))`); a body read
 /// keeps what zbus parsed, which [`Message::body`] compares without outer parentheses.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Body {
+pub struct Body {
     text: String,
     parsed: Signature,
     bytes: Vec<u8>,
@@ -149,17 +149,14 @@ impl Default for Body {
 
 impl Body {
     /// No argument.
-    pub(crate) fn empty() -> Body {
+    pub fn empty() -> Body {
         Body::default()
     }
 
     /// `value` encoded as arguments of `signature`: a tuple for several, whose signature has no
     /// outer parentheses (`sss`), or one value (`(so)` is one structure). Little-endian, as
     /// every message Yuna sends.
-    pub(crate) fn new<T: Serialize + ?Sized>(
-        signature: &str,
-        value: &T,
-    ) -> Result<Body, MessageError> {
+    pub fn new<T: Serialize + ?Sized>(signature: &str, value: &T) -> Result<Body, MessageError> {
         let parsed = Signature::try_from(signature).map_err(malformed)?;
         let encoded =
             zbus::wire::to_bytes_for_signature(Context::new(Endian::Little, 0), &parsed, value)
@@ -202,7 +199,7 @@ impl Serialize for Field<'_> {
 
 /// A D-Bus message.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Message {
+pub struct Message {
     pub kind: Kind,
     pub flags: u8,
     /// Its serial, given by the connection that sends it: 0 until then.
@@ -235,7 +232,7 @@ impl Message {
     }
 
     /// A call of `member` of `interface` on the object `path` of `destination`.
-    pub(crate) fn method_call(
+    pub fn method_call(
         destination: &str,
         path: &str,
         interface: &str,
@@ -252,7 +249,7 @@ impl Message {
     }
 
     /// The reply to `call`, with `body`.
-    pub(crate) fn method_return(call: &Message, body: Body) -> Message {
+    pub fn method_return(call: &Message, body: Body) -> Message {
         Message {
             reply_serial: Some(call.serial),
             destination: call.sender.clone(),
@@ -261,7 +258,7 @@ impl Message {
     }
 
     /// The error `name` that answers `call`, with `text` for whoever reads it.
-    pub(crate) fn error(call: &Message, name: &str, text: &str) -> Message {
+    pub fn error(call: &Message, name: &str, text: &str) -> Message {
         let body = Body::new("s", text).unwrap_or_default();
         Message {
             reply_serial: Some(call.serial),
@@ -272,8 +269,7 @@ impl Message {
     }
 
     /// The signal `member` of `interface`, from the object `path`.
-    #[cfg(test)]
-    pub(crate) fn signal(path: &str, interface: &str, member: &str, body: Body) -> Message {
+    pub fn signal(path: &str, interface: &str, member: &str, body: Body) -> Message {
         Message {
             path: Some(path.to_owned()),
             interface: Some(interface.to_owned()),
@@ -285,19 +281,19 @@ impl Message {
     /// Its body's signature: as written for a message Yuna made; as zbus parsed it for one
     /// read, which writes one structure, `(so)`, as two arguments, `so`. Empty without
     /// arguments.
-    pub(crate) fn signature(&self) -> &str {
+    pub fn signature(&self) -> &str {
         &self.body.text
     }
 
     /// Whether its sender waits for a reply: a call without [`NO_REPLY_EXPECTED`].
-    pub(crate) fn expects_reply(&self) -> bool {
+    pub fn expects_reply(&self) -> bool {
         self.kind == Kind::MethodCall && self.flags & NO_REPLY_EXPECTED == 0
     }
 
     /// Its body, decoded as `T`, when its signature is `signature`: a tuple for several
     /// arguments (`sss`), one value for one (`(so)`), outer parentheses aside, since their bytes
     /// are the same.
-    pub(crate) fn body<T: DeserializeOwned>(&self, signature: &str) -> Result<T, MessageError> {
+    pub fn body<T: DeserializeOwned>(&self, signature: &str) -> Result<T, MessageError> {
         if self.body.parsed != signature {
             return Err(malformed(format!(
                 "a body of signature {:?}, not {signature:?}",
@@ -318,7 +314,7 @@ impl Message {
 
     /// The message's bytes, little-endian, with `serial`. Refused when a bus would disconnect
     /// Yuna for it ([`Message::check_header`]).
-    pub(crate) fn encode(&self, serial: u32) -> Result<Vec<u8>, MessageError> {
+    pub fn encode(&self, serial: u32) -> Result<Vec<u8>, MessageError> {
         if serial == 0 {
             return Err(malformed("a serial of 0"));
         }
@@ -462,7 +458,7 @@ impl Message {
     /// The length of the whole message that `prefix`, its first [`FRAME_PREFIX`] bytes or more,
     /// begins: none while fewer have come. Refused past [`MAX_MESSAGE`] and for a byte order
     /// that is neither `l` nor `B`, which leave the stream impossible to follow.
-    pub(crate) fn frame_length(prefix: &[u8]) -> Result<Option<usize>, MessageError> {
+    pub fn frame_length(prefix: &[u8]) -> Result<Option<usize>, MessageError> {
         let Some(fixed) = prefix.get(..FRAME_PREFIX) else {
             return Ok(None);
         };
@@ -489,7 +485,7 @@ impl Message {
     }
 
     /// Decodes one whole message, `bytes`, as [`Message::frame_length`] found it.
-    pub(crate) fn decode(bytes: &[u8]) -> Result<Message, MessageError> {
+    pub fn decode(bytes: &[u8]) -> Result<Message, MessageError> {
         let length = Message::frame_length(bytes)?
             .ok_or_else(|| malformed("shorter than a header's fixed part"))?;
         if bytes.len() != length {
@@ -583,7 +579,7 @@ impl Message {
     }
 
     /// An error's text, the first argument its sender gave, when it is one string.
-    pub(crate) fn error_text(&self) -> String {
+    pub fn error_text(&self) -> String {
         let name = self.error_name.clone().unwrap_or_default();
         match self.body::<String>("s") {
             Ok(text) => format!("{name}: {text}"),
