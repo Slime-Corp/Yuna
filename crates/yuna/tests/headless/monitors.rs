@@ -1029,7 +1029,7 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
         story.come_back();
     }
     story.look_again();
-    // A flip lost just before is given up after a second, and a frame that failed is drawn again after one.
+    // A flip lost just before is given up after a second, if its frame was to be told, and a frame that failed is drawn again after one.
     story.wait(5 * SECOND);
     let mut expected: Vec<&str> = Vec::new();
     for at in [0, 1] {
