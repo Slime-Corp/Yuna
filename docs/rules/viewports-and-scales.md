@@ -17,7 +17,7 @@ by its viewport. How a place is rounded is
   on as it chose. Checked by `a_surface_follows_its_scale_until_it_goes`.
 - **An error is told on the object that the protocol names, whenever that object was made**: a second viewport or fractional scale
   object, on the global that was asked for it, not on the surface. A source not whole without a destination is one as the commit is
-  asked; a source out of the buffer, once the commit applied, since only then is the buffer known. Checked by
+  asked; a source out of the buffer, once the commit applied, since only then is the buffer known: [an exception](protocol-modules.md#the-shape-of-a-protocol-module) until M2.16. Checked by
   `a_viewport_made_late_is_checked_as_one_made_early`.
 - **A viewport applies with the commit that follows its requests**, a synchronised subsurface's with its parent's, one whose image is
   not drawn once it is. Checked by `a_viewport_waits_with_its_image`.
