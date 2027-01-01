@@ -25,10 +25,21 @@ and on `uwui-dbus` at `0f93b231`. `ask` writes a call, the others read an applic
 A list of children costs some 1,300 instructions more for each, since a body is read whole before it is given its types, which is what
 bounds it. A walk makes three calls a node, some 80,000 instructions: it is 1.5 % of them.
 
-`target/release/examples/instances --phase start`, 20 cold and 20 warm starts, without and with `--gpu`, at 61c39d6d, on the high tier's desktop,
-**disturbed**: other programs took 8 to 12 cores on average, and up to the whole GPU. The memory, which that does not change, at the most of
-the 40 starts: on lavapipe 90.0 MiB of its own, 27.4 of it anonymous; on the GPU 43.4 MiB, 7.0 of it anonymous, and 23.6 MiB of
-the GPU's. The start's times say nothing under that load, and are to be measured again: no bus runs before a program asks for accessibility.
+`target/release/examples/instances --phase start`, 20 cold and 20 warm starts, without and with `--gpu`, at `89bf78e5`, on the high tier's
+desktop, the other sessions paused (2027-01-01). Three of the four readings were quiet, other programs taking 1.4 to 1.8 cores; the warm starts
+on lavapipe were disturbed, by 4 cores. At the longest or the most, in ms from the spawn and in MiB at rest:
+
+| Start | `seat create`'s reply | First frame | Own memory | Of it anonymous | GPU's |
+|---|---:|---:|---:|---:|---:|
+| lavapipe, cold | 56.0 | 87.0 | 64.3 | 27.0 | none |
+| lavapipe, warm, disturbed | 44.4 | 69.3 | 53.3 | 20.3 | none |
+| GPU, cold | 57.2 | 75.8 | 23.5 | 7.0 | 23.6 |
+| GPU, warm | 45.2 | 56.7 | 17.5 | 6.3 | 23.6 |
+
+Every budget of a start at 1080p holds. The own memory was read while six to nine other processes mapped the same Mesa, which the budget asks
+for without: shared pages are left out, and it may be higher alone; the anonymous memory and the GPU's do not depend on it. The evening
+before, it was 90.0 MiB at the most on lavapipe and 43.4 on the GPU, within the budgets too; why it was more was not looked for. Under a load of 8 to 12 cores the first frame took up to 176 ms on lavapipe and
+336 on the GPU. No bus runs before a program asks for accessibility.
 
 `--phase soak`, ten `yuna mcp` with a seat and Alacritty each, 300 s at rest: nothing grew. The seats' Yunas held 308.2 MiB of their own
 at first and 302.5 at the end. Not measured: the memory of a seat while its buses run.
