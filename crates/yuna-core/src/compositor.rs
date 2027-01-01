@@ -25,7 +25,7 @@ use yuna_ipc::{Caller, Command, Done, Event, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_loop::{After, EventLoop, LoopHandle, Ready, Rearm, SourceKey, waker};
 use yuna_motion::{Change, Drawn, Settings};
-use yuna_output::Backend;
+use yuna_output::{Backend, Changed};
 use yuna_process::{has_exited, lineage_under_yuna};
 use yuna_types::{
     OutputId, PixelRect, Rect, SeatId, Selection, WindowId, WindowShell, WorkspaceId,
@@ -604,7 +604,7 @@ impl Compositor {
         }
         if state.outputs.backend.has_monitors() {
             state.outputs.monitors = config.monitors;
-            state.follow_monitors();
+            state.follow_monitors(Changed::Anew);
         }
         for mode in config.outputs {
             state.add_output(mode).map_err(output_error)?;

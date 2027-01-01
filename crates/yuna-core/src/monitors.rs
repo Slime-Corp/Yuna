@@ -1,5 +1,5 @@
 //! The outputs of a display's monitors: one for each that is plugged in and can be driven
-//! ([the rules](../../../docs/rules/outputs.md)).
+//! ([the rules](../../../docs/rules/monitors-as-outputs.md)).
 //!
 //! [`State::follow_monitors`] looks at all of them, as Yuna starts and each time the backend says that something changed
 //! ([`yuna_output::Backend::changed`]): a monitor plugged in, one that left, a link that became slower, a display that is
@@ -9,10 +9,10 @@
 //! The [`MonitorSettings`] are the user's, by connector. Without any, a monitor runs at the mode it prefers, at a scale that
 //! its size gives, to the right of the others.
 
-use yuna_output::{Mode, Monitor, Wanted};
+use yuna_output::{Changed, Mode, Monitor, Wanted};
 use yuna_types::{OutputId, Point, Rect, Scale};
 
-use crate::output::OutputMode;
+use crate::output::{OutputMode, OutputState};
 use crate::rest::DrawCause;
 use crate::state::State;
 use yuna_motion::Change;
@@ -99,28 +99,38 @@ fn mode_of(monitor: &Monitor, settings: &MonitorSettings) -> Option<Mode> {
 
 impl State {
     /// Goes from the outputs there are to those of the monitors plugged in, each at the user's settings.
-    pub(crate) fn follow_monitors(&mut self) {
+    pub(crate) fn follow_monitors(&mut self, changed: Changed) {
         let plugged = self.outputs.monitors_plugged();
-        self.slow_down_the_dark(&plugged);
         let (off, on): (Vec<Monitor>, Vec<Monitor>) = plugged
-            .into_iter()
+            .iter()
+            .cloned()
             .partition(|monitor| self.outputs.settings_of(&monitor.identity.name).off);
+        let beyond_help = self.slow_down_the_dark(&plugged);
         self.open_monitors(&on);
-        let is_off = |name: &str| off.iter().any(|monitor| monitor.identity.name == name);
-        if self.outputs.iter().all(|output| is_off(&output.name)) {
-            if !off.is_empty() {
-                tracing::warn!("no other monitor can be lit: those set off are");
-                self.open_monitors(&off);
-            }
-        } else {
-            while let Some(index) = self.outputs.iter().position(|output| is_off(&output.name)) {
+        let is_beyond_help = |output: &OutputState| beyond_help.contains(&output.id);
+        if self.outputs.iter().all(is_beyond_help) && !off.is_empty() {
+            tracing::warn!("no other monitor can be lit: those set off are");
+            self.open_monitors(&off);
+        }
+        // No window is left on a monitor where nobody sees it, while there is another.
+        if !self.outputs.iter().all(is_beyond_help) {
+            while let Some(index) = self.outputs.iter().position(is_beyond_help) {
+                let (output, monitor) = (self.outputs[index].id.0, &self.outputs[index].name);
+                tracing::warn!(output, monitor, "a monitor cannot be driven any more");
                 self.drop_output(index);
             }
         }
+        if self.outputs.has_one_left(plugged) {
+            self.speed_up_the_slowed();
+        }
         self.place_monitors();
+        if changed == Changed::Anew {
+            self.try_the_failing_anew();
+        }
     }
 
-    /// Opens an output on each of `monitors` that has none and that the display can drive beside the others.
+    /// Opens an output on each of `monitors` that has none and that the display can drive beside the others. If one can be,
+    /// those set off leave it their place.
     fn open_monitors(&mut self, monitors: &[Monitor]) {
         let mut wanted: Vec<(Wanted, Scale)> = Vec::new();
         for monitor in monitors {
@@ -143,22 +153,42 @@ impl State {
         }
         // When not all fits, the last ones stay dark: those that the user names come first, in the user's order.
         wanted.sort_by_key(|(wanted, _)| self.outputs.place_in_settings(&wanted.monitor));
-        let fitting = wanted.iter().map(|(wanted, _)| wanted.clone()).collect();
-        for fits in self.outputs.backend.fitting(fitting) {
+        let asked = wanted.iter().map(|(wanted, _)| wanted.clone()).collect();
+        let are_off = self.outputs.iter();
+        let are_off = are_off.filter(|output| self.outputs.settings_of(&output.name).off);
+        let leaving: Vec<OutputId> = are_off.map(|output| output.id).collect();
+        let fitting = self.outputs.backend.fitting(asked, &leaving);
+        if !fitting.is_empty() {
+            for id in leaving {
+                if let Some(index) = self.output_index(id) {
+                    self.drop_output(index);
+                }
+            }
+        }
+        for fits in fitting {
             let mut all = wanted.iter();
-            let scale = all.find(|(wanted, _)| wanted.monitor == fits.monitor);
-            let mode = OutputMode::of_monitor(fits.mode, scale.map_or(Scale::ONE, |it| it.1));
+            let Some((asked, scale)) = all.find(|(wanted, _)| wanted.monitor == fits.monitor)
+            else {
+                continue;
+            };
+            let mode = OutputMode::of_monitor(fits.mode, *scale);
             let opened = self.add_screen(mode, |backend, id, now| backend.open_on(id, &fits, now));
             match opened {
-                Ok(id) => tracing::info!(
-                    output = id.0,
-                    monitor = fits.monitor,
-                    width = mode.width(),
-                    height = mode.height(),
-                    millihertz = mode.refresh_millihertz(),
-                    scale = mode.scale().get(),
-                    "a monitor is lit"
-                ),
+                Ok(id) => {
+                    tracing::info!(
+                        output = id.0,
+                        monitor = fits.monitor,
+                        width = mode.width(),
+                        height = mode.height(),
+                        millihertz = mode.refresh_millihertz(),
+                        scale = mode.scale().get(),
+                        "a monitor is lit"
+                    );
+                    if let Some(index) = self.output_index(id) {
+                        self.outputs[index].slowed_from =
+                            (fits.mode != asked.mode).then_some(asked.mode);
+                    }
+                }
                 Err(why) => {
                     tracing::error!(monitor = fits.monitor, %why, "a monitor is left dark");
                 }
@@ -166,10 +196,10 @@ impl State {
         }
     }
 
-    /// Drives each monitor that the display refuses, as it is asked, at what it takes instead. One that it takes at nothing
-    /// loses its output, as if it were unplugged, so that no window is left where nobody sees it; while nothing else is lit,
-    /// it keeps it, and its frames go on being [tried](../../../docs/rules/frames-that-fail.md).
-    fn slow_down_the_dark(&mut self, plugged: &[Monitor]) {
+    /// Drives each monitor that the display refuses, as it is asked, at what it takes instead. Those that it takes at
+    /// nothing are given: while nothing else is lit, they keep their outputs, and their frames go on being
+    /// [tried](../../../docs/rules/frames-that-fail.md).
+    fn slow_down_the_dark(&mut self, plugged: &[Monitor]) -> Vec<OutputId> {
         let mut dark: Vec<(OutputId, Wanted)> = Vec::new();
         for output in self.outputs.iter().filter(|it| it.screen.is_dark()) {
             // One that left says so itself.
@@ -187,10 +217,11 @@ impl State {
             dark.extend(mode.map(|mode| (output.id, Wanted { monitor, mode })));
         }
         if dark.is_empty() {
-            return;
+            return Vec::new();
         }
         let wanted = dark.iter().map(|(_, wanted)| wanted.clone()).collect();
-        let fitting = self.outputs.backend.fitting(wanted);
+        let fitting = self.outputs.backend.fitting(wanted, &[]);
+        let mut beyond_help = Vec::new();
         for (id, Wanted { monitor, .. }) in dark {
             let Some(index) = self.output_index(id) else {
                 continue;
@@ -198,32 +229,66 @@ impl State {
             let output = &mut self.outputs[index];
             // What it showed last is not on it any more.
             output.target.draw_whole();
-            let (own, is_dark) = (output.mode, output.screen.is_dark());
-            match fitting.iter().find(|fits| fits.monitor == monitor) {
-                Some(fits) if fits.mode != own.screen() => {
-                    let slower = own.at(fits.mode);
-                    tracing::warn!(
-                        output = id.0,
-                        monitor,
-                        millihertz = slower.refresh_millihertz(),
-                        "a monitor is refused as it was driven: it gets what the display takes"
-                    );
-                    if let Err(why) = self.configure_output(id, slower) {
-                        tracing::error!(output = id.0, monitor, %why, "a monitor stays dark");
-                    }
-                    self.schedule_refresh_for_content(id, DrawCause::OutputChange);
+            let own = output.mode;
+            let fits = fitting.iter().find(|fits| fits.monitor == monitor);
+            if let Some(fits) = fits.filter(|fits| fits.mode != own.screen()) {
+                let slower = own.at(fits.mode);
+                tracing::warn!(
+                    output = id.0,
+                    monitor,
+                    millihertz = slower.refresh_millihertz(),
+                    "a monitor is refused as it was driven: it gets what the display takes"
+                );
+                let before = output.slowed_from.unwrap_or(own.screen());
+                if let Err(why) = self.configure_output(id, slower) {
+                    tracing::error!(output = id.0, monitor, %why, "a monitor stays dark");
                 }
-                // Taken as it is after all: its next frame lights it.
-                Some(_) if !self.is_failing(index) => self.draw_again_later(index),
-                None if is_dark && self.outputs.iter().any(|other| !other.screen.is_dark()) => {
-                    tracing::warn!(
-                        output = id.0,
-                        monitor,
-                        "a monitor cannot be driven any more"
-                    );
-                    self.drop_output(index);
-                }
-                Some(_) | None => {}
+                self.outputs[index].slowed_from = Some(before);
+                self.schedule_refresh_for_content(id, DrawCause::OutputChange);
+                continue;
+            }
+            if fits.is_none() {
+                beyond_help.push(id);
+            }
+            // Its next frame may light it all the same.
+            if !self.is_failing(index) {
+                self.draw_again_later(index);
+            }
+        }
+        beyond_help.retain(|id| {
+            let output = self.outputs.iter().find(|output| output.id == *id);
+            output.is_some_and(|output| output.screen.is_dark())
+        });
+        beyond_help
+    }
+
+    /// A monitor left: those that were slowed to leave it room get their rates back, if there is room now.
+    fn speed_up_the_slowed(&mut self) {
+        let slowed = self.outputs.iter();
+        let slowed = slowed.filter_map(|output| Some((output.id, output.slowed_from?)));
+        let mut slowed: Vec<(OutputId, Mode)> = slowed.collect();
+        slowed.sort_by_key(|(id, _)| {
+            let output = self.outputs.iter().find(|output| output.id == *id);
+            output.map(|output| self.outputs.place_in_settings(&output.name))
+        });
+        for (id, before) in slowed {
+            let Some(index) = self.output_index(id) else {
+                continue;
+            };
+            let faster = self.outputs[index].mode.at(before);
+            match self.configure_output(id, faster) {
+                Ok(()) => tracing::info!(output = id.0, "a monitor gets its rate back"),
+                // Still too much for the display.
+                Err(why) => tracing::debug!(output = id.0, %why, "a monitor stays slowed"),
+            }
+        }
+    }
+
+    /// Has each output that is dark, or whose frames failed, drawn now: what was refused before may be taken.
+    fn try_the_failing_anew(&mut self) {
+        for index in 0..self.outputs.len() {
+            if self.outputs[index].screen.is_dark() || self.is_failing(index) {
+                self.screen_is_back(index);
             }
         }
     }

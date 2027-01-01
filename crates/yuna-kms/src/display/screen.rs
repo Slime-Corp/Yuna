@@ -91,7 +91,7 @@ impl<K: Kernel> MonitorScreen<K> {
 
     /// Hears of the flips that came, at `now`, and gives up those that did not in time.
     fn hear(&mut self, card: &mut Held<K>, now: Duration) {
-        card.hear(Some(self.id));
+        card.hear(self.id);
         let Some(driven) = card.driven.get_mut(&self.id) else {
             return;
         };

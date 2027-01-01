@@ -131,6 +131,8 @@ struct Device {
 struct Orders {
     /// How many of the next commits are refused though their test passes.
     refuse: u32,
+    /// Whether nothing says what the card holds.
+    unreadable: bool,
     /// Another program has the display.
     taken_back: bool,
     /// The most pixels a second, in thousands, that the CRTCs give together.
@@ -762,6 +764,21 @@ impl Player {
         self.device.borrow_mut().orders.refuse = commits;
     }
 
+    /// The card does not say what it holds, or does again.
+    pub fn be_unreadable(&self, unreadable: bool) {
+        self.device.borrow_mut().orders.unreadable = unreadable;
+    }
+
+    /// Whether `connector`'s monitor shows something: it has a CRTC, and its link holds.
+    pub fn is_lit(&self, connector: &str) -> bool {
+        let mut device = self.device.borrow_mut();
+        let key = (
+            device.connector(connector).id.0,
+            device.named("link-status"),
+        );
+        device.values.get(&key) != Some(&1) && device.crtc_of(connector).is_some()
+    }
+
     /// Gives the display to another program, or back.
     pub fn take_back(&self, taken: bool) {
         self.device.borrow_mut().orders.taken_back = taken;
@@ -957,6 +974,9 @@ impl Kernel for PlayedKernel {
 
     fn resources(&self) -> Result<Resources> {
         let device = self.device();
+        if device.orders.unreadable {
+            return Err(Errno::IO);
+        }
         Ok(Resources {
             crtcs: device.crtcs.iter().map(|crtc| crtc.id).collect(),
             connectors: device.connectors.iter().map(|it| it.id).collect(),

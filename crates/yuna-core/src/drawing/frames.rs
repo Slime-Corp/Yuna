@@ -49,7 +49,8 @@
 //!    something new, whether this one drew, found nothing changed or failed: the last frame is
 //!    the arrangement, and then nothing is armed. Under VRR, a refresh of the motion that found
 //!    nothing changed shows its frame again, so that the panel refreshes where the loop counts
-//!    a refresh and the motion keeps the shortest refresh.
+//!    a refresh and the motion keeps the shortest refresh. So does any refresh that found nothing to
+//!    draw and has presentation feedback to send: that says when the frame showed again.
 //!
 //! What a client is told follows its place, not its drawn rectangle: a window is told it is
 //! visible, `enter` and full-rate callbacks, when its place comes onto the output, at an

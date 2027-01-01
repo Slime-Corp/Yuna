@@ -59,10 +59,10 @@ pub trait Backend: fmt::Debug {
         false
     }
 
-    /// Whether the monitors plugged in, or what of them can be driven, may have changed since it was last asked. Never
-    /// while another program has the display: the answer waits until it is back.
-    fn changed(&mut self) -> bool {
-        false
+    /// What may have changed of the monitors since it was last asked, if anything did; asked as the core is woken, before
+    /// it asks each screen for its news. Nothing while another program has the display: the answer waits until it is back.
+    fn changed(&mut self) -> Option<Changed> {
+        None
     }
 
     /// The monitors plugged in, looked at anew; none for a backend that makes its screens.
@@ -72,8 +72,10 @@ pub trait Backend: fmt::Debug {
 
     /// What can be driven of `wanted` and of the screens open already, all at once: all of it if it can, else less, in
     /// the same order. `wanted` may name the monitor of an open screen, one that is dark ([`Screen::is_dark`]), to know
-    /// what it can be driven at instead; the other screens stay as they are.
-    fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
+    /// what it can be driven at instead. The screens of `leaving` count for nothing: the core closes them before it opens
+    /// the others. Those that are neither stay as they are.
+    fn fitting(&mut self, wanted: Vec<Wanted>, leaving: &[OutputId]) -> Vec<Wanted> {
+        let _ = leaving;
         wanted
     }
 
@@ -106,6 +108,15 @@ pub struct Wanted {
     pub monitor: String,
     /// One of its modes.
     pub mode: Mode,
+}
+
+/// What may have changed of the monitors ([`Backend::changed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Changed {
+    /// Something asked of a monitor was refused: it may take less.
+    Refused,
+    /// A monitor came or left, or the display is back: what was refused before may be taken now.
+    Anew,
 }
 
 /// What shows one output's frames.
@@ -158,7 +169,7 @@ pub struct Identity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Show {
     /// The frame. One given again because the screen was busy keeps its id; the image shown already, given
-    /// again to keep a VRR panel's pace, has the id of the refresh that found nothing to draw.
+    /// again to keep a VRR panel's pace or as somebody asks when it shows, has the id of the refresh that found nothing to draw.
     pub frame: FrameId,
     /// The time it is given at.
     pub now: Duration,

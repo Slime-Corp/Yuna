@@ -69,9 +69,10 @@ pub enum Source {
     ClientFence,
     /// The GPU is done with a frame of Yuna's (`flights.rs`), with the Vulkan renderer.
     FrameDone,
-    /// An output's screen has something to tell that no time told: it is gone (`showing.rs`).
+    /// An output's screen, or what shows them, has something to tell that no time told: one is gone, or the monitors
+    /// changed (`showing.rs`, `monitors.rs`).
     Screen,
-    /// The display's file: a frame showed on a monitor, one was plugged in, or unplugged (`monitors.rs`).
+    /// The display's file: the kernel tells something, that a frame showed on a monitor (`showing.rs`).
     Display,
     /// A capture's memory was made, or its pixels copied and written (`capture_task.rs`).
     CaptureCopied,

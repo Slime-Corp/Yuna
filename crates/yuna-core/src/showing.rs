@@ -220,7 +220,7 @@ impl State {
     }
 
     /// Output `index`'s screen shows nothing of what it did, and takes frames again: it is drawn whole, at once.
-    fn screen_is_back(&mut self, index: usize) {
+    pub(crate) fn screen_is_back(&mut self, index: usize) {
         let output = &mut self.outputs[index];
         output.target.draw_whole();
         let id = output.id;
@@ -283,12 +283,13 @@ impl State {
 
     /// Hears every screen: one of them woke the loop, or what shows them, whose monitors may have changed.
     pub(crate) fn hear_screens(&mut self) {
+        let changed = self.outputs.backend.changed();
         let ids: Vec<OutputId> = self.outputs.iter().map(|output| output.id).collect();
         for id in ids {
             self.hear_screen(id);
         }
-        if self.outputs.backend.changed() {
-            self.follow_monitors();
+        if let Some(changed) = changed {
+            self.follow_monitors(changed);
         }
     }
 

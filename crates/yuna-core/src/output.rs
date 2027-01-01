@@ -251,6 +251,8 @@ pub(crate) struct Outputs {
     pub backend: Box<dyn Backend>,
     /// What the user asks of the monitors, in the user's order, each connector once.
     pub monitors: Vec<MonitorSettings>,
+    /// The connectors that had a monitor at the last look.
+    plugged: Vec<String>,
     next_id: u64,
     next_frame: u64,
     /// The mode `Command::AddOutput` takes each value it leaves out from: `OutputMode::default()`,
@@ -265,6 +267,7 @@ impl Outputs {
             list: Vec::new(),
             backend,
             monitors: Vec::new(),
+            plugged: Vec::new(),
             next_id: first_id,
             next_frame: 1,
             default_mode: OutputMode::default(),
@@ -286,6 +289,13 @@ impl Outputs {
             }
         }
         plugged
+    }
+
+    /// Whether a monitor left since it was last asked; `plugged` are those there now.
+    pub(crate) fn has_one_left(&mut self, plugged: Vec<yuna_output::Monitor>) -> bool {
+        let names = plugged.into_iter().map(|monitor| monitor.identity.name);
+        let before = std::mem::replace(&mut self.plugged, names.collect());
+        before.iter().any(|name| !self.plugged.contains(name))
     }
 
     /// What the user asks of the monitor of connector `name`: nothing, by default.
@@ -373,6 +383,8 @@ pub(crate) struct OutputState {
     pub colour: Arc<Record>,
     /// What shows its frames, and says when it refreshes.
     pub screen: Box<dyn Screen>,
+    /// The mode it had or was to have, when the display took less (`monitors.rs`).
+    pub slowed_from: Option<Mode>,
     /// When the frame of its armed refresh is drawn, the refresh it is drawn for, and the time its
     /// motion is sampled at: while its motion runs, later than `sampled_at`
     /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
@@ -638,6 +650,7 @@ impl State {
             refresh_wanted: None,
             colour,
             screen,
+            slowed_from: None,
             armed: Aim {
                 at: Duration::ZERO,
                 at_once: false,
@@ -727,6 +740,7 @@ impl State {
         let index = self.output_index(id).ok_or(Refusal::UnknownOutput(id))?;
         let old = self.outputs[index].mode;
         if mode == old {
+            self.outputs[index].slowed_from = None;
             return Ok(());
         }
         if mode.hdr().is_some() && self.outputs.backend.has_monitors() {
@@ -760,7 +774,7 @@ impl State {
             )
         });
         let output = &mut self.outputs[index];
-        output.mode = mode;
+        (output.mode, output.slowed_from) = (mode, None);
         if let Some(target) = target {
             let old = std::mem::replace(&mut output.target, target);
             self.flight_resized(index, old);

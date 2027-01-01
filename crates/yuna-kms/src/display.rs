@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rustix::io::Errno;
-use yuna_output::{Backend, Identity, Mode, Refused, Screen, Wanted};
+use yuna_output::{Backend, Changed, Identity, Mode, Refused, Screen, Wanted};
 use yuna_types::OutputId;
 
 use crate::edid;
@@ -85,8 +85,8 @@ struct Held<K> {
     ours: bool,
     /// Whether another program has the display.
     away: bool,
-    /// Whether what is plugged in, or what can be driven, may have changed since the core was told.
-    changed: bool,
+    /// What may have changed of the monitors since the core was told.
+    changed: Option<Changed>,
     /// Whether the connectors were asked what is plugged in them: the kernel tells of each change since.
     is_probed: bool,
     /// The last token given.
@@ -158,7 +158,7 @@ impl<K: Kernel + 'static> Display<K> {
             planned: Vec::new(),
             ours: false,
             away: false,
-            changed: false,
+            changed: None,
             is_probed: false,
             tokens: 0,
             wake: None,
@@ -174,7 +174,7 @@ impl<K: Kernel + 'static> Display<K> {
     pub fn look_again(&mut self) {
         let mut card = self.card.borrow_mut();
         card.find_unplugged();
-        card.tell_changed();
+        card.tell(Changed::Anew);
         if card.away {
             // All is lit again once it is back.
             return;
@@ -197,7 +197,7 @@ impl<K: Kernel + 'static> Display<K> {
         for driven in card.driven.values_mut() {
             driven.back = true;
         }
-        card.tell_changed();
+        card.tell(Changed::Anew);
     }
 }
 
@@ -209,14 +209,12 @@ fn refused(why: &'static str) -> impl Fn(Errno) -> Refused {
 impl<K: Kernel> Held<K> {
     /// Every monitor that is plugged in and that Yuna can drive: as the kernel last saw them, or with `probe` as they
     /// answer now, which takes time.
-    fn plugged(&self, probe: bool) -> Vec<Plugged> {
-        let connectors = match self.kernel.resources() {
-            Ok(resources) => resources.connectors,
-            Err(why) => {
-                tracing::error!(%why, "the card does not say what its connectors are");
-                return Vec::new();
-            }
-        };
+    fn plugged(&self, probe: bool) -> Result<Vec<Plugged>, Errno> {
+        let resources = self.kernel.resources();
+        let connectors = resources.inspect_err(
+            |why| tracing::error!(%why, "the card does not say what its connectors are"),
+        )?;
+        let connectors = connectors.connectors;
         let read = connectors.into_iter().filter_map(|id| {
             self.monitor(id, probe).unwrap_or_else(|why| {
                 // One that left meanwhile, most often.
@@ -224,7 +222,7 @@ impl<K: Kernel> Held<K> {
                 None
             })
         });
-        read.collect()
+        Ok(read.collect())
     }
 
     /// The monitor of connector `id`; none when there is none that Yuna can drive.
@@ -312,7 +310,10 @@ impl<K: Kernel> Held<K> {
     /// Marks the driven monitors that left, one replaced by another included, and has the core hear of it.
     fn find_unplugged(&mut self) {
         // Asked anew: what the kernel last saw may be older than the event.
-        let plugged = self.plugged(true);
+        let Ok(plugged) = self.plugged(true) else {
+            // Nothing says that one left.
+            return;
+        };
         self.is_probed = true;
         let mut has_left = false;
         for driven in self.driven.values_mut().filter(|driven| !driven.unplugged) {
@@ -323,13 +324,13 @@ impl<K: Kernel> Held<K> {
             has_left |= driven.unplugged;
         }
         if has_left {
-            self.tell_changed();
+            self.tell(Changed::Anew);
         }
     }
 
     /// Has the core look at the monitors again.
-    fn tell_changed(&mut self) {
-        self.changed = true;
+    fn tell(&mut self, changed: Changed) {
+        self.changed = self.changed.max(Some(changed));
         self.wake();
     }
 
@@ -348,14 +349,16 @@ impl<K: Kernel> Held<K> {
         there.map(|driven| driven.drive).collect()
     }
 
-    /// What is driven beside the monitors of `connectors`: those that the kernel refuses count for nothing.
-    fn drives_beside(&self, connectors: &[ConnectorId]) -> Vec<Drive> {
-        let there = self.driven.values().filter(|driven| {
+    /// What is driven beside the monitors of `connectors` and the outputs of `leaving`: those that the kernel refuses count
+    /// for nothing.
+    fn drives_beside(&self, connectors: &[ConnectorId], leaving: &[OutputId]) -> Vec<Drive> {
+        let there = self.driven.iter().filter(|(id, driven)| {
             !driven.unplugged
                 && driven.light != Light::Dark
                 && !connectors.contains(&driven.drive.connector)
+                && !leaving.contains(id)
         });
-        there.map(|driven| driven.drive).collect()
+        there.map(|(_, driven)| driven.drive).collect()
     }
 
     /// Has the kernel drive output `id`'s monitor as its `drive` says, and waits until it does. The others are left alone
@@ -381,7 +384,7 @@ impl<K: Kernel> Held<K> {
                 return self.light_all();
             }
             // Something else may be taken.
-            self.tell_changed();
+            self.tell(Changed::Refused);
         }
         if let Some(driven) = self.driven.get_mut(&id)
             && done.is_ok()
@@ -416,7 +419,7 @@ impl<K: Kernel> Held<K> {
         }
         if self.note(are_set).is_err() || done.is_err() {
             // The kernel may take less, now or once the display is Yuna's again.
-            self.tell_changed();
+            self.tell(Changed::Refused);
         }
         are_set.and(done)
     }
@@ -475,14 +478,20 @@ impl<K: Kernel> Held<K> {
         self.note(done).map(|()| token)
     }
 
-    /// Reads what the kernel has to tell, and gives each flip to the output that it is of. `by` hears of its own at once;
-    /// the core is woken for the others'.
-    fn hear(&mut self, by: Option<OutputId>) {
+    /// Has output `by` hear of its flips at once; the core is woken for the others'.
+    fn hear(&mut self, by: OutputId) {
+        if self.read_flips().iter().any(|id| *id != by) {
+            self.wake();
+        }
+    }
+
+    /// Reads what the kernel has to tell, and gives each flip to the output that it is of: those are given.
+    fn read_flips(&mut self) -> Vec<OutputId> {
         let events = self.kernel.events().unwrap_or_else(|why| {
             tracing::error!(%why, "the display's events are not read");
             Vec::new()
         });
-        let mut others = false;
+        let mut of = Vec::new();
         for Event::Flipped {
             crtc, token, at, ..
         } in events
@@ -490,12 +499,10 @@ impl<K: Kernel> Held<K> {
             let mut driven = self.driven.iter_mut();
             if let Some((id, driven)) = driven.find(|(_, driven)| driven.drive.crtc == crtc) {
                 driven.flips.push(Flip { token, at });
-                others |= Some(*id) != by;
+                of.push(*id);
             }
         }
-        if others {
-            self.wake();
-        }
+        of
     }
 
     fn wake(&self) {
@@ -535,22 +542,25 @@ impl<K: Kernel + 'static> Backend for Display<K> {
         true
     }
 
-    fn changed(&mut self) -> bool {
+    fn changed(&mut self) -> Option<Changed> {
         let mut card = self.card.borrow_mut();
-        // Of an output closed since, most often: nobody else would read it, and the file would stay readable.
-        card.hear(None);
-        !card.away && std::mem::take(&mut card.changed)
+        // For all the screens at once, or the first asked would wake the core for the others'; and for those closed since,
+        // or the file would stay readable. The core asks each for its news next.
+        card.read_flips();
+        if card.away { None } else { card.changed.take() }
     }
 
     fn monitors(&mut self) -> Vec<yuna_output::Monitor> {
         let mut card = self.card.borrow_mut();
-        let plugged = card.plugged(!card.is_probed);
+        let Ok(plugged) = card.plugged(!card.is_probed) else {
+            return Vec::new();
+        };
         card.is_probed = true;
         plugged.into_iter().map(|(_, monitor, _)| monitor).collect()
     }
 
-    fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
-        self.card.borrow_mut().fitting(wanted)
+    fn fitting(&mut self, wanted: Vec<Wanted>, leaving: &[OutputId]) -> Vec<Wanted> {
+        self.card.borrow_mut().fitting(wanted, leaving)
     }
 
     fn open_on(

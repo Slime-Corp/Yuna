@@ -1,6 +1,6 @@
 //! Yuna on a display whose kernel is played (`yuna_kms::played`): its outputs are the monitors plugged in, each at its
 //! user's settings, and follow them as they come, leave or are refused
-//! ([rules](../../../../docs/rules/outputs.md)).
+//! ([rules](../../../../docs/rules/monitors-as-outputs.md)).
 
 use std::cell::{Cell, RefCell};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -18,8 +18,8 @@ use yuna_ipc::{Caller, Command, Done, OutputSettings, Refusal};
 use yuna_kms::Display;
 use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor, Player};
 use yuna_output::{
-    Backend, Identity, Mode, Monitor, News, NotShown, RefreshAt, Refused, Screen, Show, Timing,
-    Wanted,
+    Backend, Changed, Identity, Mode, Monitor, News, NotShown, RefreshAt, Refused, Screen, Show,
+    Timing, Wanted,
 };
 use yuna_types::{OutputId, Scale, WindowId};
 
@@ -71,7 +71,7 @@ impl Backend for Timed<Display<PlayedKernel>> {
         self.it.has_monitors()
     }
 
-    fn changed(&mut self) -> bool {
+    fn changed(&mut self) -> Option<Changed> {
         // Read, as the kernel's events are.
         let _ = rustix::io::read(&self.file, &mut [0; 8]);
         self.it.changed()
@@ -82,8 +82,8 @@ impl Backend for Timed<Display<PlayedKernel>> {
         self.it.monitors()
     }
 
-    fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
-        self.it.fitting(wanted)
+    fn fitting(&mut self, wanted: Vec<Wanted>, leaving: &[OutputId]) -> Vec<Wanted> {
+        self.it.fitting(wanted, leaving)
     }
 
     fn open_on(
@@ -328,6 +328,11 @@ impl Story {
         self.settle();
     }
 
+    /// How many times `source` woke Yuna.
+    fn wakes(&self, source: Source) -> u64 {
+        self.compositor.rest_counts().whole.wakes_by(source)
+    }
+
     fn feedback(&self) -> &[Feedback] {
         &self.client.window(self.window).feedback
     }
@@ -409,14 +414,17 @@ fn yuna_starts_on_the_monitors_plugged_in() {
 #[test]
 fn a_monitor_plugged_in_is_lit_and_one_unplugged_gives_its_windows_back() {
     let mut story = Story::new(vec![monitor(&[240]), None], vec![]);
+    let wakes = story.wakes(Source::Screen);
     story.plug("DP-2", monitor(&[60]));
     story.settle();
+    assert_eq!(story.wakes(Source::Screen), wakes + 1);
     assert_eq!(story.lit(), lit(&[("DP-1", 240.0), ("DP-2", 60.0)]));
     assert!(story.shown("DP-2") > 1, "it shows its desktop");
     assert_rests(&mut story.compositor);
 
     story.unplug("DP-1");
     story.settle();
+    assert_eq!(story.wakes(Source::Screen), wakes + 2);
     assert_eq!(story.lit(), lit(&[("DP-2", 60.0)]));
     assert_eq!(story.is_on().as_deref(), Some("DP-2"));
     story.go_to_the_window();
@@ -555,6 +563,132 @@ fn a_monitor_refused_as_it_runs_gets_less_then_leaves() {
     assert_rests(&mut story.compositor);
 }
 
+/// Two monitors that run slower for want of room: the one that stays gets its rate back when the other leaves, and keeps it
+/// when one comes, which gets what is left.
+#[test]
+fn a_monitor_slowed_gets_its_rate_back_once_another_leaves() {
+    let plugged = vec![monitor(&[240, 60]), monitor(&[240, 60])];
+    let weak = |player: &Player| player.give_at_most(pixels(300));
+    let mut story = Story::prepared(plugged, vec![], weak);
+    story.look_again();
+    assert_eq!(story.lit(), lit(&[("DP-1", 60.0), ("DP-2", 60.0)]));
+    story.unplug("DP-1");
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-2", 240.0)]));
+    story.plug("DP-1", monitor(&[240, 60]));
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-2", 240.0), ("DP-1", 60.0)]));
+    assert_rests(&mut story.compositor);
+
+    // One refused as it ran counts too; one that its user asked to be slow does not.
+    story.weaken("DP-2", pixels(150));
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-2", 60.0), ("DP-1", 60.0)]));
+    let first = story.compositor.outputs()[1];
+    let slow = OutputMode::new(1920, 1080, 60.0, 1.0).expect("a mode");
+    let configured = story.compositor.configure_output(first, slow);
+    configured.expect("it runs so already");
+    story.player.give_at_most(None);
+    story.unplug("DP-2");
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-1", 60.0)]));
+    story.plug("DP-2", monitor(&[240, 60]));
+    story.weaken("DP-2", pixels(150));
+    story.settle();
+    story.player.give_at_most(None);
+    story.unplug("DP-1");
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-2", 240.0)]));
+    assert_rests(&mut story.compositor);
+}
+
+/// When there is room for fewer, those that the user names are lit, in the user's order.
+#[test]
+fn the_monitors_that_the_user_names_come_first() {
+    let plugged = vec![monitor(&[60]), monitor(&[60]), monitor(&[60])];
+    let weak = |player: &Player| player.give_at_most(pixels(150));
+    let settings = vec![named("DP-3"), named("DP-2")];
+    let story = Story::prepared(plugged, settings, weak);
+    assert_eq!(story.lit(), lit(&[("DP-3", 60.0), ("DP-2", 60.0)]));
+}
+
+/// A monitor set off takes nothing of the card from the one wanted, lit at the first one's place.
+#[test]
+fn a_monitor_set_off_leaves_all_its_room() {
+    for room in [300, 250] {
+        let plugged = vec![monitor(&[240, 60]), monitor(&[240, 60])];
+        let weak = |player: &Player| player.give_at_most(pixels(room));
+        let mut story = Story::prepared(plugged, vec![off("DP-1")], weak);
+        story.unplug("DP-2");
+        story.settle();
+        assert_eq!(story.lit(), lit(&[("DP-1", 240.0)]));
+        story.plug("DP-2", monitor(&[240, 60]));
+        story.settle();
+        assert_eq!(story.lit(), lit(&[("DP-2", 240.0)]));
+        assert_eq!(story.is_on().as_deref(), Some("DP-2"));
+        assert_rests(&mut story.compositor);
+    }
+}
+
+/// A monitor set off is lit when the only other one is plugged in but refused, and leaves when that one is taken.
+#[test]
+fn a_monitor_set_off_replaces_one_that_is_refused() {
+    let plugged = vec![monitor(&[60]), monitor(&[240])];
+    let mut story = Story::new(plugged, vec![off("DP-1")]);
+    story.weaken("DP-2", pixels(100));
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-1", 60.0)]));
+    assert_eq!(story.is_on().as_deref(), Some("DP-1"));
+    story.look_again();
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-1", 60.0)]));
+    assert_rests(&mut story.compositor);
+    story.player.give_at_most(None);
+    story.look_again();
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-2", 240.0)]));
+    assert_rests(&mut story.compositor);
+}
+
+/// Of two monitors dark together, the one that the card takes again gets the windows of the other.
+#[test]
+fn a_monitor_that_stays_dark_keeps_no_window() {
+    let plugged = vec![monitor(&[60]), monitor(&[60])];
+    let mut story = Story::new(plugged, vec![named("DP-2"), named("DP-1")]);
+    assert_eq!(story.is_on().as_deref(), Some("DP-2"));
+    story.weaken("DP-1", pixels(10));
+    story.weaken("DP-2", pixels(10));
+    story.wait(20 * SECOND);
+    assert_eq!(story.compositor.outputs().len(), 2, "nothing is lit");
+    assert_rests(&mut story.compositor);
+    story.player.give_at_most(pixels(100));
+    story.look_again();
+    story.settle();
+    let on = story.is_on().expect("a monitor has the window");
+    assert_eq!(story.lit(), lit(&[(&on, 60.0)]));
+    assert!(story.player.is_lit(&on));
+    assert_rests(&mut story.compositor);
+}
+
+/// A monitor that the kernel refuses as it opens, though its test passes, is left dark, and asked for at the next change.
+#[test]
+fn a_monitor_refused_as_it_opens_is_not_asked_for_ever() {
+    let mut story = Story::new(vec![monitor(&[240]), None], vec![]);
+    let looks = story.shared.looks.get();
+    story.player.refuse(u32::MAX);
+    story.plug("DP-2", monitor(&[60]));
+    for _ in 0..10 {
+        story.client.roundtrip(&mut story.compositor);
+    }
+    assert_eq!(story.shared.looks.get(), looks + 1);
+    assert_eq!(story.lit(), lit(&[("DP-1", 240.0)]));
+    story.player.refuse(0);
+    story.look_again();
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-1", 240.0), ("DP-2", 60.0)]));
+    assert_rests(&mut story.compositor);
+}
+
 /// The display back with room for less: what fits no more as it was gets less, and no frame was counted as failed
 /// meanwhile.
 #[test]
@@ -635,9 +769,28 @@ fn a_monitor_refused_for_good_is_not_asked_for_ever() {
     let looks = story.shared.looks.get();
     assert!(looks < 50, "{looks} looks");
     assert_rests(&mut story.compositor);
+    let shown = story.shown("DP-1");
     story.player.refuse(0);
     story.look_again();
-    story.wait(2 * SECOND);
+    story.settle();
+    assert!(story.shown("DP-1") > shown, "what waited shows");
+
+    // The same, its link sound: the system telling of anything is enough.
+    story.weaken("DP-1", pixels(10));
+    story.commit(BLUE);
+    story.wait(20 * SECOND);
+    assert!(!story.player.is_lit("DP-1"));
+    assert_rests(&mut story.compositor);
+    story.player.give_at_most(None);
+    story.look_again();
+    story.settle();
+    assert!(story.player.is_lit("DP-1"));
+    // At rest as it is refused, it is tried still.
+    story.weaken("DP-1", pixels(10));
+    story.wait(3 * SECOND);
+    story.player.give_at_most(None);
+    story.wait(3 * SECOND);
+    assert!(story.player.is_lit("DP-1"));
     let shown = story.shown("DP-1");
     story.commit(RED);
     story.settle();
@@ -694,13 +847,7 @@ fn a_commit_that_changes_nothing_shows_after_the_frame_before_it() {
 #[test]
 fn the_auditor_names_the_wakes_of_the_display() {
     let mut story = Story::new(vec![monitor(&[240])], vec![]);
-    let named = |story: &Story| {
-        story
-            .compositor
-            .rest_counts()
-            .whole
-            .wakes_by(Source::Display)
-    };
+    let named = |story: &Story| story.wakes(Source::Display);
     let (before, looks) = (named(&story), story.shared.looks.get());
     rustix::io::write(&story.shared.file, &1_u64.to_ne_bytes()).expect("it is written");
     for _ in 0..3 {
@@ -768,7 +915,7 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
     let plugged = vec![monitor(RATES[0]), monitor(RATES[1]), None];
     let settings = vec![at("DP-2", -1920, 0), off("DP-3")];
     let mut story = Story::new(plugged, settings);
-    let (mut there, mut commits) = ([true, true, false], 1);
+    let (mut there, mut commits, mut is_taken) = ([true, true, false], 1, false);
     for step in steps {
         match *step {
             Step::Commit(blue) => {
@@ -790,8 +937,14 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
             Step::Refuse(commits) => story.player.refuse(commits),
             Step::Lose(at, flips) => story.player.lose(CONNECTORS[at], flips),
             Step::Late(at, flips) => story.player.be_late(CONNECTORS[at], flips),
-            Step::Taken(true) => story.player.take_back(true),
-            Step::Taken(false) => story.come_back(),
+            Step::Taken(true) => {
+                story.player.take_back(true);
+                is_taken = true;
+            }
+            Step::Taken(false) => {
+                story.come_back();
+                is_taken = false;
+            }
             Step::Mode(at, rate) => {
                 let mut outputs = story.compositor.output_descriptions().into_iter();
                 let output = outputs.find(|output| output.name == CONNECTORS[at]);
@@ -811,7 +964,9 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
         story.player.lose(connector, 0);
         story.player.be_late(connector, 0);
     }
-    story.come_back();
+    if is_taken {
+        story.come_back();
+    }
     story.look_again();
     // A flip lost just before is given up after a second, and a frame that failed is drawn again after one.
     story.wait(5 * SECOND);
@@ -825,6 +980,9 @@ fn whatever_happens_to_the_display(steps: &[Step]) {
     let mut lit: Vec<String> = story.lit().into_iter().map(|(name, _)| name).collect();
     lit.sort();
     assert_eq!(lit, expected);
+    for connector in &expected {
+        assert!(story.player.is_lit(connector), "{connector} is dark");
+    }
 
     if !expected.is_empty() {
         story.go_to_the_window();

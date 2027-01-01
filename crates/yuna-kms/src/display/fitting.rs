@@ -4,7 +4,7 @@
 //! ask too much together. So all that is wanted is tested in one request; when the kernel refuses it, less is tried: every
 //! monitor at the same size, near 60 Hz; then the same without the last one; and so on down to one.
 
-use yuna_output::{Identity, Mode, Refused, Wanted};
+use yuna_output::{Changed, Identity, Mode, Refused, Wanted};
 use yuna_types::OutputId;
 
 use super::state::{Drive, Scope, Way};
@@ -28,7 +28,7 @@ struct Found {
 
 impl<K: Kernel> Held<K> {
     /// [`yuna_output::Backend::fitting`].
-    pub(super) fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
+    pub(super) fn fitting(&mut self, wanted: Vec<Wanted>, leaving: &[OutputId]) -> Vec<Wanted> {
         if self.away {
             tracing::warn!("another program has the display: no monitor can be driven");
             return Vec::new();
@@ -41,17 +41,17 @@ impl<K: Kernel> Held<K> {
             }
         }
         let pictures: Vec<FramebufferId> = found.iter().map(|one| one.picture).collect();
-        let fits = self.most_that_fits(found);
+        let fits = self.most_that_fits(found, leaving);
         for picture in pictures {
             self.forget(picture);
         }
         fits
     }
 
-    fn most_that_fits(&mut self, mut found: Vec<Found>) -> Vec<Wanted> {
+    fn most_that_fits(&mut self, mut found: Vec<Found>, leaving: &[OutputId]) -> Vec<Wanted> {
         // Another program may take the display meanwhile: nothing is known of what fits then.
         while !found.is_empty() && !self.away {
-            if self.fits(&found) {
+            if self.fits(&found, leaving) {
                 return found.into_iter().map(|one| one.wanted).collect();
             }
             let safe = found.iter().map(|one| Found {
@@ -64,7 +64,7 @@ impl<K: Kernel> Held<K> {
                 ..*one
             });
             let safe: Vec<Found> = safe.collect();
-            if self.fits(&safe) {
+            if self.fits(&safe, leaving) {
                 tracing::warn!("not every rate fits at once: the monitors run near 60 Hz");
                 return safe.into_iter().map(|one| one.wanted).collect();
             }
@@ -77,9 +77,9 @@ impl<K: Kernel> Held<K> {
     }
 
     /// Whether `found` can be driven beside what is already; if so, what each is to go through is kept for its opening.
-    fn fits(&mut self, found: &[Found]) -> bool {
+    fn fits(&mut self, found: &[Found], leaving: &[OutputId]) -> bool {
         let connectors: Vec<ConnectorId> = found.iter().map(|one| one.connector).collect();
-        let Some(ways) = self.ways(&connectors) else {
+        let Some(ways) = self.ways(&connectors, leaving) else {
             return false;
         };
         let more = found.iter().zip(&ways).map(|(one, way)| Drive {
@@ -89,7 +89,7 @@ impl<K: Kernel> Held<K> {
             mode: one.mode,
             picture: one.picture,
         });
-        let mut drives = self.drives_beside(&connectors);
+        let mut drives = self.drives_beside(&connectors, leaving);
         drives.extend(more);
         let test = Commit::Test { may_go_dark: true };
         let done = self.change(Scope::All, &drives, test);
@@ -127,21 +127,25 @@ impl<K: Kernel> Held<K> {
 
     /// Finds the monitor named `name`, its modes with the kernel's own.
     fn find(&self, name: &str) -> Result<super::Plugged, Refused> {
-        let mut plugged = self.plugged(false).into_iter();
+        let plugged = self.plugged(false);
+        let plugged = plugged.map_err(refused("the card does not say what its connectors are"))?;
+        let mut plugged = plugged.into_iter();
         let found = plugged.find(|(_, monitor, _)| monitor.identity.name == name);
         found.ok_or_else(|| Refused(format!("there is no monitor {name}")))
     }
 
-    /// A free CRTC and its primary plane for each of `connectors`, all at once; none when there are not enough.
-    fn ways(&self, connectors: &[ConnectorId]) -> Option<Vec<Way>> {
-        let reach: Option<Vec<Vec<Way>>> = connectors.iter().map(|it| self.ways_of(*it)).collect();
+    /// A free CRTC and its primary plane for each of `connectors`, all at once; none when there are not enough. Those of
+    /// `leaving` are free.
+    fn ways(&self, connectors: &[ConnectorId], leaving: &[OutputId]) -> Option<Vec<Way>> {
+        let reach = connectors.iter().map(|it| self.ways_of(*it, leaving));
+        let reach: Option<Vec<Vec<Way>>> = reach.collect();
         let mut taken: Vec<Way> = Vec::new();
         choose(&reach?, &mut taken).then_some(taken)
     }
 
     /// Every free CRTC that can drive `connector`, with each primary plane that it can show; the one that it has, if it
     /// is driven already.
-    fn ways_of(&self, connector: ConnectorId) -> Option<Vec<Way>> {
+    fn ways_of(&self, connector: ConnectorId, leaving: &[OutputId]) -> Option<Vec<Way>> {
         let mut driven = self.driven.values().filter(|driven| !driven.unplugged);
         if let Some(driven) = driven.find(|driven| driven.drive.connector == connector) {
             return Some(vec![driven.drive.way().1]);
@@ -163,10 +167,7 @@ impl<K: Kernel> Held<K> {
                     plane: *plane,
                 })
             })
-            .filter(|way| {
-                let mut driven = self.driven.values().map(|driven| driven.drive);
-                driven.all(|drive| drive.crtc != way.crtc && drive.plane != way.plane)
-            });
+            .filter(|way| self.is_free(*way, leaving));
         Some(ways.collect())
     }
 
@@ -184,10 +185,10 @@ impl<K: Kernel> Held<K> {
             .iter()
             .position(|(theirs, _)| *theirs == connector);
         let planned = planned.map(|at| self.planned.swap_remove(at).1);
-        let way = match planned.filter(|way| self.is_free(*way)) {
+        let way = match planned.filter(|way| self.is_free(*way, &[])) {
             Some(way) => way,
             None => *self
-                .ways(&[connector])
+                .ways(&[connector], &[])
                 .and_then(|ways| ways.first().copied())
                 .as_ref()
                 .ok_or_else(|| Refused("the card drives no more monitors at once".to_owned()))?,
@@ -209,21 +210,33 @@ impl<K: Kernel> Held<K> {
             unplugged: false,
             back: false,
         };
+        let (changed, dark) = (self.changed.take(), self.dark());
         self.driven.insert(id, driven);
-        let changed = self.changed;
         if let Err(why) = self.light(id) {
             self.driven.remove(&id);
             self.forget(drive.picture);
-            // The core is told by this refusal: asked to look again, it would ask for the same, without end.
-            self.changed = changed || self.driven.values().any(|driven| driven.unplugged);
+            // The core is told of this refusal by the answer: asked to look again, it would ask for the same, without end.
+            if self.changed == Some(Changed::Refused) && self.dark() == dark {
+                self.changed = None;
+            }
+            self.changed = self.changed.max(changed);
             return Err(refused("the kernel does not light it")(why));
         }
+        self.changed = self.changed.max(changed);
         Ok(monitor.identity)
     }
 
-    fn is_free(&self, way: Way) -> bool {
-        let mut driven = self.driven.values().map(|driven| driven.drive);
-        driven.all(|drive| drive.crtc != way.crtc && drive.plane != way.plane)
+    /// The outputs whose monitors are dark.
+    fn dark(&self) -> Vec<OutputId> {
+        let driven = self.driven.iter();
+        let dark = driven.filter(|(_, driven)| driven.light == Light::Dark);
+        dark.map(|(id, _)| *id).collect()
+    }
+
+    /// Whether no output uses `way`, but for those of `leaving`.
+    fn is_free(&self, way: Way, leaving: &[OutputId]) -> bool {
+        let mut driven = self.driven.iter().filter(|(id, _)| !leaving.contains(id));
+        driven.all(|(_, driven)| driven.drive.crtc != way.crtc && driven.drive.plane != way.plane)
     }
 
     /// Whether output `id`'s monitor can be driven at `mode` beside the others.
@@ -244,7 +257,7 @@ impl<K: Kernel> Held<K> {
             picture: other.unwrap_or(old.picture),
             ..old
         };
-        let mut drives = self.drives_beside(&[old.connector]);
+        let mut drives = self.drives_beside(&[old.connector], &[]);
         drives.push(asked);
         let test = Commit::Test { may_go_dark: true };
         let done = self.change(Scope::All, &drives, test);
