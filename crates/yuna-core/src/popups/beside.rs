@@ -105,6 +105,16 @@ impl State {
         }
     }
 
+    /// `output` is removed: the popups that showed there from beside leave it. The next arrangement works out
+    /// where they show from then on.
+    pub(crate) fn popups_leave_removed(&mut self, output: OutputId) {
+        let shown = self.popups.beside(output);
+        let leaving: Vec<_> = shown.map(|popup| popup.shown.clone()).collect();
+        for tree in leaving {
+            self.tree_leaves(output, &tree);
+        }
+    }
+
     /// The output that shows the window or the layer surface `root`, and where its window geometry has its
     /// corner, in the layout; none while none does, nor for a window on its way out of view.
     fn place_of_root(&self, root: &ObjectId) -> Option<(OutputId, (f64, f64))> {
