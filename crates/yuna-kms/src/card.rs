@@ -156,6 +156,7 @@ fn until_it_fits<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 
 impl Card {
     /// On `file`; `ENOTTY` for one that is no display device's, where the calls' numbers would mean something else.
+    /// A card's render node passes, and refuses each call on the display by `EACCES`.
     pub fn on(file: OwnedFd) -> Result<Card> {
         let about = rustix::fs::fstat(&file)?;
         let is_device = rustix::fs::FileType::from_raw_mode(about.st_mode).is_char_device();

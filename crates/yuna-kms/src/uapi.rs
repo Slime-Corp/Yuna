@@ -399,24 +399,24 @@ mod tests {
         assert_eq!(ModeInfo::default().refresh_millihertz(), None);
     }
 
-    /// Each field holds another number, so that two exchanged would be seen.
+    /// Each field holds another number, and each byte of one: exchanged, they would be seen.
     #[test]
     fn a_modes_bytes_lie_where_the_kernel_reads_them() {
         let mode = ModeInfo {
             clock: 0x0102_0304,
-            hdisplay: 0x1111,
-            hsync_start: 0x1212,
-            hsync_end: 0x1313,
-            htotal: 0x1414,
-            hskew: 0x1515,
-            vdisplay: 0x1616,
-            vsync_start: 0x1717,
-            vsync_end: 0x1818,
-            vtotal: 0x1919,
-            vscan: 0x1a1a,
-            vrefresh: 0x2b2b_2b2b,
-            flags: 0x2c2c_2c2c,
-            r#type: 0x2d2d_2d2d,
+            hdisplay: 0x1121,
+            hsync_start: 0x1222,
+            hsync_end: 0x1323,
+            htotal: 0x1424,
+            hskew: 0x1525,
+            vdisplay: 0x1626,
+            vsync_start: 0x1727,
+            vsync_end: 0x1828,
+            vtotal: 0x1929,
+            vscan: 0x1a2a,
+            vrefresh: 0x2b3b_4b5b,
+            flags: 0x2c3c_4c5c,
+            r#type: 0x2d3d_4d5d,
             name: std::array::from_fn(|at| at as u8 + 0x40),
         };
         let long = |value: u32| value.to_ne_bytes().to_vec();

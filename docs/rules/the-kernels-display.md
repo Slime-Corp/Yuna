@@ -14,8 +14,9 @@ itself, without libdrm ([the rule](independence.md#the-boundary)). What the kern
 - **Atomic only.** A change of the display is one `Request`, taken whole or refused whole. Refused: the older calls for a driver without it,
   a second path for hardware that nobody here has.
 - **A commit asks for a flip's event by its token, and may do without**: the kernel refuses an event for a CRTC that is off and stays so, or for a
-  request that changes none, where a test of the same request passes. So what sets a whole display does not ask one of a CRTC that stays dark. Checked
-  in the test machine.
+  request that changes none, where a test of the same request passes. The token is the whole request's: one that sets a screen that stays dark beside others
+  asks none, or leaves that screen out. Without a token, nothing says when the commit is done, and the next one of the same planes or connectors may be
+  refused by `EBUSY` (seen). Checked in the test machine.
 - **A call that is cut short is made again as it was given**: the kernel writes its counts into the structure even then. That, an array that grew meanwhile,
   and events without end are tried a hundred times at most: a kernel that never settles gives an error, or waits for the next call, not a loop.
 - **The crate opens no device and keeps no state**: whoever holds the session opens it, and gives the file. A file that is no display device's is

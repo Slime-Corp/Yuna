@@ -10,6 +10,7 @@
 //! machine in use.
 
 use std::error::Error;
+use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -134,26 +135,32 @@ fn turn_off(card: &Card, id: ConnectorId, crtc: CrtcId) -> Result<(), Box<dyn Er
     );
     let connector = Object::Connector(id);
     request.set(connector, named(card, connector, "CRTC_ID")?.0, 0);
+    let mut planes = Request::new();
     for plane in card.planes()?.into_iter().map(Object::Plane) {
         let (shown_on, value) = named(card, plane, "CRTC_ID")?;
         if value == u64::from(crtc.0) {
-            request.set(plane, shown_on, 0);
-            request.set(plane, named(card, plane, "FB_ID")?.0, 0);
+            let picture = named(card, plane, "FB_ID")?.0;
+            for request in [&mut request, &mut planes] {
+                request.set(plane, shown_on, 0);
+                request.set(plane, picture, 0);
+            }
         }
     }
     show(card, &request, crtc)?;
     if named(card, Object::Crtc(crtc), "ACTIVE")?.1 != 0 {
         return Err("the CRTC is still on".into());
     }
-    // It is off and stays so: no flip will come, and the kernel takes no token for one.
-    let again = |token| {
-        let may_go_dark = true;
-        card.commit(&request, Commit::Show { token, may_go_dark })
-    };
-    if again(Some(TOKEN)) != Err(Errno::INVAL) {
-        return Err("a token was taken for a flip that cannot come".into());
+    // It is off and stays so, and its planes are attached to nothing now: no flip will come, and the kernel takes no
+    // token for one, which a test does not foresee.
+    let may_go_dark = true;
+    for request in [&request, &planes] {
+        card.commit(request, Commit::Test { may_go_dark })?;
+        let commit = |token| commit(card, request, Commit::Show { token, may_go_dark });
+        if commit(Some(TOKEN)) != Err(Errno::INVAL) {
+            return Err("a token was taken for a flip that cannot come".into());
+        }
+        commit(None)?;
     }
-    again(None)?;
     if !card.events()?.is_empty() {
         return Err("a commit without a token told a flip".into());
     }
@@ -199,13 +206,25 @@ fn show_black(
     Ok(())
 }
 
+/// As [`Kernel::commit`], but tried again for a second while the display is busy: nothing tells when a commit without
+/// a token is done.
+fn commit(card: &Card, request: &Request, how: Commit) -> rustix::io::Result<()> {
+    for _ in 0..1000 {
+        match card.commit(request, how) {
+            Err(Errno::BUSY) => std::thread::sleep(Duration::from_millis(1)),
+            done => return done,
+        }
+    }
+    Err(Errno::BUSY)
+}
+
 /// Commits `request`, which changes `crtc` alone, and waits for the kernel to say that it shows.
 fn show(card: &Card, request: &Request, crtc: CrtcId) -> Result<(), Box<dyn Error>> {
     if !card.events()?.is_empty() {
         return Err("a flip that nobody asked for".into());
     }
     let (token, may_go_dark) = (Some(TOKEN), true);
-    card.commit(request, Commit::Show { token, may_go_dark })?;
+    commit(card, request, Commit::Show { token, may_go_dark })?;
     let file = card.file().ok_or("a card has a file")?;
     let soon = Timespec {
         tv_sec: 5,

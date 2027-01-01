@@ -218,22 +218,24 @@ impl Request {
 }
 
 /// What to do with a [`Request`].
+///
+/// Neither waits for the flip, but both may block: on older commits that the kernel still finishes, for seconds
+/// when its driver is stuck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Commit {
-    /// Say whether it would be taken. Nothing changes. It does not foresee what [`Commit::Show`] alone refuses:
-    /// `EBUSY`, and a token that no flip would give back.
+    /// Say whether it would be taken. Nothing changes. [`Commit::Show`] may still refuse what passes: by `EBUSY`, for
+    /// want of memory, or for a token that no flip would give back.
     Test {
         /// As [`Commit::Show`] has it.
         may_go_dark: bool,
     },
-    /// Show it at the next refresh of each CRTC that it changes.
-    ///
-    /// The flip is not waited for, but the call is not free: the kernel may hold it until an older commit has
-    /// cleaned up behind itself, ten seconds at most.
+    /// Show it at the next refresh of each CRTC that it changes: by its own properties, or by those of a plane or a
+    /// connector attached to it.
     Show {
         /// Given back by a [`Event::Flipped`] of each CRTC that it changes, one that it turns off included. The
-        /// kernel then refuses, by `EINVAL`, a request that changes no CRTC, and one that names a CRTC which is
-        /// off and stays so: without a token, it takes both, and tells nothing once done.
+        /// kernel then refuses, by `EINVAL`, a request that changes no CRTC, and one that changes a CRTC which is
+        /// off and stays so. Without a token, it takes both, and tells nothing once done: the next commit of the
+        /// same planes and connectors may find it under way, and has only to be tried again.
         token: Option<u64>,
         /// Whether the screens may go dark for a while, as a change of mode asks. Without it, a request that
         /// needs it is refused by `EINVAL`.
@@ -260,9 +262,9 @@ pub enum Event {
 /// The kernel's calls on one display device.
 ///
 /// Each fails with the kernel's own error. Two tell more than a fault: `EACCES`, the display is another
-/// program's for now, and `EBUSY`, a CRTC has not shown its last frame yet. Three may be Yuna's own: `EAGAIN`, the
-/// kernel never settled, asked as often as is sensible; `E2BIG`, an array longer than the kernel counts; `EINVAL`, a
-/// framebuffer of more than four buffers.
+/// program's for now, and `EBUSY`, an older commit of the same objects is not done yet, most often a CRTC's last
+/// frame. Three may be Yuna's own: `EAGAIN`, the kernel never settled, asked as often as is sensible; `E2BIG`, an
+/// array longer than the kernel counts; `EINVAL`, a framebuffer of more than four buffers.
 pub trait Kernel {
     /// The file to watch: readable when [`Kernel::events`] has some. None for one that is played.
     fn file(&self) -> Option<BorrowedFd<'_>>;
