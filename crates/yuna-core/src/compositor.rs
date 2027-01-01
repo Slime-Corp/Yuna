@@ -25,7 +25,7 @@ use yuna_ipc::{Caller, Command, Done, Event, Refusal};
 use yuna_layout::{Layout, OpenOptions, WorkspaceInfo};
 use yuna_loop::{After, EventLoop, LoopHandle, Ready, Rearm, SourceKey, waker};
 use yuna_motion::{Change, Drawn, Settings};
-use yuna_output::Backend;
+use yuna_output::{Backend, Changed};
 use yuna_process::{has_exited, lineage_under_yuna};
 use yuna_types::{
     OutputId, PixelRect, Rect, SeatId, Selection, WindowId, WindowShell, WorkspaceId,
@@ -46,6 +46,7 @@ use crate::drawing::render::vulkan::red_first;
 use crate::explicit_sync::TimelineDevice;
 use crate::frame_record::{FramePage, PageLimits};
 use crate::input::PointerDescription;
+use crate::monitors::MonitorSettings;
 use crate::output::{OutputMode, output_error};
 use crate::rest::{RestCounts, Source, Wake};
 use crate::seats::ServedSeat;
@@ -89,6 +90,9 @@ pub struct Config {
     /// Its virtual outputs, laid out left to right, numbered in this order. None for `yuna mcp`,
     /// whose seat gets its first output from `seat create`.
     pub outputs: Vec<OutputMode>,
+    /// What the user asks of the monitors plugged in, each connector once: on a display alone, whose
+    /// outputs are its monitors, and which then has no virtual one.
+    pub monitors: Vec<MonitorSettings>,
     /// The device the renderer draws on.
     pub device: Device,
     /// How its time moves.
@@ -128,6 +132,7 @@ impl Default for Config {
             seat: ServedSeat::Owner,
             first_id: 1,
             outputs: vec![OutputMode::default()],
+            monitors: Vec::new(),
             device: Device::Software,
             clock: ClockMode::Real,
             listen: true,
@@ -581,6 +586,26 @@ impl Compositor {
             })
             .map_err(|e| Error::EventLoop(e.to_string()))?;
         state.outputs.wake_by(Box::new(move || told.wake()));
+        if let Some(file) = state.outputs.backend.file() {
+            let file = file
+                .try_clone_to_owned()
+                .map_err(|e| Error::EventLoop(e.to_string()))?;
+            handle
+                .watch(
+                    Wake::of(Source::Display),
+                    file,
+                    Ready::ToRead,
+                    |_, state| {
+                        state.hear_screens();
+                        After::Continue
+                    },
+                )
+                .map_err(|e| Error::EventLoop(e.to_string()))?;
+        }
+        if state.outputs.backend.has_monitors() {
+            state.outputs.monitors = config.monitors;
+            state.follow_monitors(Changed::Anew);
+        }
         for mode in config.outputs {
             state.add_output(mode).map_err(output_error)?;
         }

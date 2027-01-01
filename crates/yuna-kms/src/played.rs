@@ -126,11 +126,22 @@ struct Device {
     orders: Orders,
 }
 
+/// What of a played card gives an error when it is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreadable {
+    /// What its objects are.
+    Card,
+    /// Each connector.
+    Connectors,
+}
+
 /// What the player asked.
 #[derive(Default)]
 struct Orders {
     /// How many of the next commits are refused though their test passes.
     refuse: u32,
+    /// What gives an error when it is read.
+    unreadable: Option<Unreadable>,
     /// Another program has the display.
     taken_back: bool,
     /// The most pixels a second, in thousands, that the CRTCs give together.
@@ -320,6 +331,7 @@ impl Device {
             settling: BTreeMap::new(),
             orders: Orders::default(),
         };
+        // Each kind has its own hundred, as a card has 32 CRTCs at most and Yuna is tried on no more connectors.
         let numbers = |first: u32, count: usize| (first..).take(count).enumerate();
         for (_, id) in numbers(30, crtcs) {
             // The kernel counts a CRTC's refreshes on 32 bits, and is not to be trusted to begin at 0.
@@ -337,10 +349,10 @@ impl Device {
             });
             device.declare(id, of_a_crtc());
         }
-        for (at, id) in numbers(10, connectors) {
+        for (at, id) in numbers(100, connectors) {
             device.connectors.push(ConnectorNow {
                 id: ConnectorId(id),
-                encoder: EncoderId(id + 10),
+                encoder: EncoderId(id + 100),
                 reach: Crtcs(u32::MAX >> (32 - crtcs)),
                 name: format!("DP-{}", at + 1),
                 monitor: None,
@@ -348,7 +360,7 @@ impl Device {
             });
             device.declare(id, of_a_connector());
         }
-        for (at, id) in numbers(40, 2 * crtcs) {
+        for (at, id) in numbers(300, 2 * crtcs) {
             let primary = at % 2 == 0;
             device.planes.push(PlaneNow {
                 id: PlaneId(id),
@@ -631,8 +643,8 @@ impl Device {
         crtcs.any(|at| is_busy(&self.crtcs[*at])) || checked.alone.iter().any(settling)
     }
 
-    /// Does what `checked` says, at `now`.
-    fn apply(&mut self, checked: Checked, token: Option<u64>, now: Duration) {
+    /// Does what `checked` says, at `now`. What `is_waited_for` shows, or the commit would not have come back.
+    fn apply(&mut self, checked: Checked, token: Option<u64>, now: Duration, is_waited_for: bool) {
         self.values = checked.values;
         self.settling.retain(|_, until| *until > now);
         let until = now + SETTLES_IN;
@@ -668,7 +680,7 @@ impl Device {
                     (refresh_at(&mode, crtc.began, after), refresh)
                 }
             };
-            if crtc.lost > 0 {
+            if crtc.lost > 0 && !is_waited_for {
                 crtc.lost -= 1;
                 crtc.stuck = true;
                 continue;
@@ -759,6 +771,21 @@ impl Player {
     /// The next `commits` are refused, though their test passes.
     pub fn refuse(&self, commits: u32) {
         self.device.borrow_mut().orders.refuse = commits;
+    }
+
+    /// Has `unreadable` give an error when it is read; nothing any more when none.
+    pub fn be_unreadable(&self, unreadable: Option<Unreadable>) {
+        self.device.borrow_mut().orders.unreadable = unreadable;
+    }
+
+    /// Whether `connector`'s monitor shows something: it has a CRTC, and its link holds.
+    pub fn is_lit(&self, connector: &str) -> bool {
+        let mut device = self.device.borrow_mut();
+        let key = (
+            device.connector(connector).id.0,
+            device.named("link-status"),
+        );
+        device.values.get(&key) != Some(&1) && device.crtc_of(connector).is_some()
     }
 
     /// Gives the display to another program, or back.
@@ -899,6 +926,11 @@ impl Player {
         crtc.map_or_else(Vec::new, |crtc| crtc.shown.clone())
     }
 
+    /// How many events are to come or wait to be read: a real file stays readable until they are.
+    pub fn unread(&self) -> usize {
+        self.device.borrow().events.len()
+    }
+
     /// How many blobs, buffers and framebuffers the file still holds: what a compositor that forgets some leaks.
     pub fn held(&self) -> (usize, usize, usize) {
         let device = self.device.borrow();
@@ -951,6 +983,9 @@ impl Kernel for PlayedKernel {
 
     fn resources(&self) -> Result<Resources> {
         let device = self.device();
+        if device.orders.unreadable == Some(Unreadable::Card) {
+            return Err(Errno::IO);
+        }
         Ok(Resources {
             crtcs: device.crtcs.iter().map(|crtc| crtc.id).collect(),
             connectors: device.connectors.iter().map(|it| it.id).collect(),
@@ -960,6 +995,9 @@ impl Kernel for PlayedKernel {
 
     fn connector(&self, id: ConnectorId, _probe: bool) -> Result<Connector> {
         let device = self.device();
+        if device.orders.unreadable == Some(Unreadable::Connectors) {
+            return Err(Errno::IO);
+        }
         let found = device.connectors.iter().find(|it| it.id == id);
         let connector = found.ok_or(Errno::NOENT)?;
         let plugged = connector.monitor.as_ref();
@@ -1111,7 +1149,7 @@ impl Kernel for PlayedKernel {
         if commit != Commit::Settle && device.is_busy(&checked, now) {
             return Err(Errno::BUSY);
         }
-        device.apply(checked, token, now);
+        device.apply(checked, token, now, commit == Commit::Settle);
         Ok(())
     }
 

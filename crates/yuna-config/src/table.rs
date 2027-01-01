@@ -179,7 +179,7 @@ pub(crate) const FILE: &[Setting<Settings>] = &[
             read: read_output,
         },
         default: Default::Words("each monitor's own mode, side by side"),
-        waits: Some("M2.31"),
+        waits: Some("M2.35"),
         about: "A monitor, by the connector it is plugged in, such as \"DP-2\". Once for each monitor.",
         example: "output \"DP-2\" { scale 1.5; }",
     },

@@ -115,6 +115,16 @@ impl State {
         tries.waits || tries.count == MOST_TRIES
     }
 
+    /// Whether output `index` is drawn again already, or will be, or was too many times: what a refusal tells asks no more.
+    pub(crate) fn is_tried(&self, index: usize) -> bool {
+        self.outputs[index].tries.trying || self.is_failing(index)
+    }
+
+    /// Whether output `index` shows less than it should, for a frame that was refused or never showed.
+    pub(crate) fn has_failed(&self, index: usize) -> bool {
+        self.is_tried(index) || self.outputs[index].tries.lost > 0
+    }
+
     /// Output `index`'s frame is shown, or nothing had changed: nothing is to try again for it.
     pub(crate) fn need_not_draw_again(&mut self, index: usize) {
         let output = &mut self.outputs[index];
@@ -154,6 +164,7 @@ impl State {
                 self.arm_refresh(id);
             }
         }
+        self.look_for_a_monitor();
     }
 
     /// Opens the GPU again if it was lost: see the module's documentation.

@@ -16,7 +16,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_ipc::Refusal;
 use yuna_layout::{OutputConfig, Placed};
 use yuna_motion::{Change, Drawn};
-use yuna_output::{Aim, Backend, Drawings, InvalidMode, Mode, RefreshAt, Refused, Screen};
+use yuna_output::{
+    Aim, Backend, Drawings, Identity, InvalidMode, Mode, RefreshAt, Refused, Screen,
+};
 use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
@@ -29,6 +31,7 @@ use crate::drawing::capture::Failure;
 use crate::drawing::flights::Flight;
 use crate::drawing::frames::FailedDrawings;
 use crate::drawing::render::Target;
+use crate::monitors::MonitorSettings;
 use crate::output_objects::{OutputName, OutputPlace};
 use crate::session_lock::LockNumber;
 use crate::showing::{HeldFeedback, ToShow};
@@ -98,6 +101,20 @@ impl OutputMode {
             screen: self.screen.with_vrr(min_rate)?,
             ..self
         })
+    }
+
+    /// A monitor's, driven at `screen`.
+    pub(crate) fn of_monitor(screen: Mode, scale: yuna_types::Scale) -> OutputMode {
+        OutputMode {
+            screen,
+            scale,
+            hdr: None,
+        }
+    }
+
+    /// The same, its screen driven at `screen`.
+    pub(crate) fn at(self, screen: Mode) -> OutputMode {
+        OutputMode { screen, ..self }
     }
 
     /// What its screen is driven at.
@@ -233,7 +250,13 @@ impl Default for OutputMode {
 #[derive(Debug)]
 pub(crate) struct Outputs {
     list: Vec<OutputState>,
-    backend: Box<dyn Backend>,
+    pub backend: Box<dyn Backend>,
+    /// What the user asks of the monitors, in the user's order, each connector once.
+    pub monitors: Vec<MonitorSettings>,
+    /// Who the monitors were at the last look.
+    plugged: Vec<Identity>,
+    /// How many times in a row the monitors were looked at again, none being lit (`monitors.rs`).
+    pub looks: u32,
     next_id: u64,
     next_frame: u64,
     /// The mode `Command::AddOutput` takes each value it leaves out from: `OutputMode::default()`,
@@ -247,6 +270,9 @@ impl Outputs {
         Outputs {
             list: Vec::new(),
             backend,
+            monitors: Vec::new(),
+            plugged: Vec::new(),
+            looks: 0,
             next_id: first_id,
             next_frame: 1,
             default_mode: OutputMode::default(),
@@ -256,6 +282,38 @@ impl Outputs {
     /// Gives the backend what wakes the loop for its screens' news.
     pub(crate) fn wake_by(&mut self, wake: Box<dyn Fn() + Send>) {
         self.backend.start(wake);
+    }
+
+    /// The monitors plugged in, the first of each name.
+    pub(crate) fn monitors_plugged(&mut self) -> Vec<yuna_output::Monitor> {
+        let mut plugged: Vec<yuna_output::Monitor> = Vec::new();
+        for monitor in self.backend.monitors() {
+            let name = &monitor.identity.name;
+            if !plugged.iter().any(|known| known.identity.name == *name) {
+                plugged.push(monitor);
+            }
+        }
+        plugged
+    }
+
+    /// Whether a monitor left since it was last asked; `plugged` are those there now.
+    pub(crate) fn has_one_left(&mut self, plugged: Vec<yuna_output::Monitor>) -> bool {
+        let plugged = plugged.into_iter().map(|monitor| monitor.identity);
+        let before = std::mem::replace(&mut self.plugged, plugged.collect());
+        before.iter().any(|who| !self.plugged.contains(who))
+    }
+
+    /// What the user asks of the monitor of connector `name`: nothing, by default.
+    pub(crate) fn settings_of(&self, name: &str) -> MonitorSettings {
+        let found = self.monitors.get(self.place_in_settings(name));
+        found.cloned().unwrap_or_default()
+    }
+
+    /// Where the user names connector `name`, those that are not named after the others.
+    pub(crate) fn place_in_settings(&self, name: &str) -> usize {
+        let mut named = self.monitors.iter();
+        let place = named.position(|settings| settings.name == name);
+        place.unwrap_or(self.monitors.len())
     }
 
     /// The id the next output added gets: ids increase and are never reused. An output takes it
@@ -330,6 +388,8 @@ pub(crate) struct OutputState {
     pub colour: Arc<Record>,
     /// What shows its frames, and says when it refreshes.
     pub screen: Box<dyn Screen>,
+    /// The mode it had or was to have, when the display took less (`monitors.rs`).
+    pub slowed_from: Option<Mode>,
     /// When the frame of its armed refresh is drawn, the refresh it is drawn for, and the time its
     /// motion is sampled at: while its motion runs, later than `sampled_at`
     /// ([ADR-0054](../../../docs/adr/0054-motion-sampled-at-presentation-drawn-apart-from-told.md)).
@@ -497,11 +557,35 @@ impl OutputState {
 }
 
 impl State {
-    /// Creates an output of the seat to the right of every output, and arms its first
+    /// Creates a virtual output of the seat, as [`State::add_screen`] does. Refused on a display, whose outputs are
+    /// its monitors.
+    pub(crate) fn add_output(&mut self, mode: OutputMode) -> Result<OutputId, Refusal> {
+        if self.outputs.backend.has_monitors() {
+            return Err(Refusal::OutputsAreMonitors);
+        }
+        let id = self.add_screen(mode, |backend, id, now| {
+            backend.open(id, mode.screen(), now)
+        })?;
+        tracing::info!(
+            output = id.0,
+            width = mode.width(),
+            height = mode.height(),
+            millihertz = mode.refresh_millihertz(),
+            scale = mode.scale().get(),
+            "virtual output created"
+        );
+        Ok(id)
+    }
+
+    /// Creates an output of the seat on the screen that `open` opens, to the right of every output, and arms its first
     /// frame. Refused, with nothing created and no id spent, once the seat closed, for a
     /// side beyond the longest the renderer draws, past [`MAX_OUTPUTS`], for a buffer
     /// the renderer cannot make, and for a mode its screen or the layout refuses.
-    pub(crate) fn add_output(&mut self, mode: OutputMode) -> Result<OutputId, Refusal> {
+    pub(crate) fn add_screen(
+        &mut self,
+        mode: OutputMode,
+        open: impl FnOnce(&mut dyn Backend, OutputId, Duration) -> Result<Box<dyn Screen>, Refused>,
+    ) -> Result<OutputId, Refusal> {
         let seat = self.seat_id();
         if self.seat().is_none() {
             return Err(Refusal::UnknownSeat(seat));
@@ -513,11 +597,7 @@ impl State {
         let target = self.drawing.target(mode).map_err(renderer_failed)?;
         let id = self.outputs.next_id();
         let created_at = self.clock.now();
-        let screen = self
-            .outputs
-            .backend
-            .open(id, mode.screen(), created_at)
-            .map_err(refused_by_screen)?;
+        let screen = open(&mut *self.outputs.backend, id, created_at).map_err(refused_by_screen)?;
         let right_edge = self
             .outputs
             .iter()
@@ -575,6 +655,7 @@ impl State {
             refresh_wanted: None,
             colour,
             screen,
+            slowed_from: None,
             armed: Aim {
                 at: Duration::ZERO,
                 at_once: false,
@@ -608,14 +689,6 @@ impl State {
             inputs_from,
             commits_from,
         });
-        tracing::info!(
-            output = id.0,
-            width = mode.width(),
-            height = mode.height(),
-            millihertz = mode.refresh_millihertz(),
-            scale = mode.scale().get(),
-            "virtual output created"
-        );
         // A new output starts at rest (ADR-0052): nothing else need show at once, and every
         // other output's motion goes on (ADR-0015).
         self.mark_layout_changed(Change::Animated);
@@ -672,7 +745,12 @@ impl State {
         let index = self.output_index(id).ok_or(Refusal::UnknownOutput(id))?;
         let old = self.outputs[index].mode;
         if mode == old {
+            self.outputs[index].slowed_from = None;
             return Ok(());
+        }
+        if mode.hdr().is_some() && self.outputs.backend.has_monitors() {
+            let why = "its monitor is not driven in HDR yet";
+            return Err(refused_by_screen(Refused(why.to_owned())));
         }
         self.check_renderer_limit(mode)?;
         let resized = (mode.width(), mode.height()) != (old.width(), old.height());
@@ -702,6 +780,9 @@ impl State {
         });
         let output = &mut self.outputs[index];
         output.mode = mode;
+        if mode.screen() != old.screen() {
+            output.slowed_from = None;
+        }
         if let Some(target) = target {
             let old = std::mem::replace(&mut output.target, target);
             self.flight_resized(index, old);
@@ -757,7 +838,7 @@ impl State {
             height = mode.height(),
             millihertz = mode.refresh_millihertz(),
             scale = mode.scale().get(),
-            "virtual output configured"
+            "output configured"
         );
         // Its windows, and those of the outputs that moved, start at rest in their new places
         // (ADR-0052); every other output's motion goes on.
@@ -768,7 +849,7 @@ impl State {
 
     /// Gives each output the rectangle the layout has for it, and tells the clients of those
     /// that moved their new place.
-    fn move_outputs_to_their_places(&mut self) {
+    pub(crate) fn move_outputs_to_their_places(&mut self) {
         for index in 0..self.outputs.len() {
             let output = &mut self.outputs[index];
             let (id, mode) = (output.id, output.mode);
@@ -806,9 +887,13 @@ impl State {
     /// Removes output `id`. Its windows go to another output of its seat, as the layout moves its
     /// workspaces ([`Layout::remove_output`](yuna_layout::Layout::remove_output)). Refused for an
     /// unknown output, and for its seat's last one: a seat keeps one while it lives, so that its
-    /// windows have somewhere to show. See [`State::drop_output`].
+    /// windows have somewhere to show. Refused on a display too, whose outputs are its monitors. See
+    /// [`State::drop_output`].
     pub(crate) fn remove_output(&mut self, id: OutputId) -> Result<(), Refusal> {
         let index = self.output_index(id).ok_or(Refusal::UnknownOutput(id))?;
+        if self.outputs.backend.has_monitors() {
+            return Err(Refusal::OutputsAreMonitors);
+        }
         let seat = self.outputs[index].seat;
         if self.layout.outputs(seat).map_or(0, |outputs| outputs.len()) <= 1 {
             return Err(Refusal::LastOutputOfSeat(id));
@@ -871,7 +956,7 @@ impl State {
         self.output_objects.output_removed(id);
         self.retired_globals
             .push((self.clock.now(), id, removed.global));
-        tracing::info!(output = id.0, "virtual output removed");
+        tracing::info!(output = id.0, "output removed");
         // The outputs left, which take its workspaces, show the change at once (ADR-0052).
         self.mark_layout_changed(Change::InstantFor(BTreeSet::from([seat])));
         self.lock_waits_for_one_output_less();
@@ -983,6 +1068,7 @@ mod tests {
             Refusal::UnknownOutput(OutputId(2)),
             Refusal::TooManyOutputs(MAX_OUTPUTS),
             Refusal::LastOutputOfSeat(OutputId(2)),
+            Refusal::OutputsAreMonitors,
             Refusal::OutputPastRendererLimit {
                 width: 20_000,
                 height: 1,

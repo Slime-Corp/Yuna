@@ -16,7 +16,8 @@
 //! What a screen tells is heard at the time it gave ([`Deadline::Presentation`]), or when it wakes the
 //! loop: that a frame showed, at the refresh promised or at a later one, which the record of frames and
 //! the output's count then follow; that one never did, which then failed as if it had been refused; that it is back, and is
-//! drawn whole; and that it is gone, which removes its output, the seat's last one too, as nothing shows it any more.
+//! drawn whole; and that it is gone, which removes its output, the seat's last one too, as nothing shows it any more. What
+//! then becomes of the other monitors is in `monitors.rs`.
 
 use std::time::Duration;
 
@@ -63,16 +64,6 @@ impl ToShow {
     }
 }
 
-/// Which refresh a frame is presented at.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Presented {
-    /// The one it aimed at, which shows the frame before again: the screen was given nothing, and the
-    /// clock tells when it comes.
-    AsAimed,
-    /// The one its screen promised, and will tell.
-    Promised(RefreshAt),
-}
-
 /// What a frame that shows is to tell, held until its refresh.
 #[derive(Debug)]
 pub(crate) struct HeldFeedback {
@@ -80,7 +71,7 @@ pub(crate) struct HeldFeedback {
     /// The session's lock, if it is the first frame of it that its output shows (`locking.rs`).
     pub lock: Option<LockNumber>,
     pub at: RefreshAt,
-    /// The frame, while its screen has not told that it showed; none when the clock alone tells.
+    /// The frame, while its screen has not told that it showed.
     pub awaited: Option<FrameId>,
 }
 
@@ -187,7 +178,7 @@ impl State {
             );
         }
         self.need_not_draw_again(index);
-        self.end_refresh(index, refreshed, drawn, Presented::Promised(promised));
+        self.end_refresh(index, refreshed, drawn, promised);
     }
 
     /// Output `index`'s screen does not show `to_show`, for `why`: its refresh failed. The next frame
@@ -229,7 +220,7 @@ impl State {
     }
 
     /// Output `index`'s screen shows nothing of what it did, and takes frames again: it is drawn whole, at once.
-    fn screen_is_back(&mut self, index: usize) {
+    pub(crate) fn screen_is_back(&mut self, index: usize) {
         let output = &mut self.outputs[index];
         output.target.draw_whole();
         let id = output.id;
@@ -256,8 +247,8 @@ impl State {
         }
     }
 
-    /// Output `index`'s refresh found nothing to draw while a motion runs under VRR: its screen is
-    /// given the image it shows already, so that it refreshes there.
+    /// Output `index`'s refresh found nothing to draw: its screen is given the image it shows already, so that it
+    /// refreshes there, or says when that image showed.
     pub(crate) fn show_unchanged(&mut self, index: usize, refreshed: Refreshed) {
         let now = self.clock.now();
         let to_show = ToShow {
@@ -269,36 +260,36 @@ impl State {
         self.show_frame(index, to_show);
     }
 
-    /// Holds `feedback` and `lock`, one of them at least, until output `index` shows `frame`,
-    /// `presented` saying when it is to.
+    /// Holds `feedback` and `lock`, one of them at least, until output `index` tells that it showed `frame`, which
+    /// its screen promised `at` a refresh.
     pub(crate) fn hold_feedback(
         &mut self,
         index: usize,
         (feedback, lock): (Option<TakenFeedback>, Option<LockNumber>),
         frame: FrameId,
-        (at, presented): (RefreshAt, Presented),
+        at: RefreshAt,
     ) {
         let output = &mut self.outputs[index];
-        let (awaited, wake) = match presented {
-            Presented::AsAimed => (None, Some(at.at)),
-            Presented::Promised(_) => (Some(frame), output.screen.next_news()),
-        };
         output.held_feedback.push(HeldFeedback {
             feedback,
             lock,
             at,
-            awaited,
+            awaited: Some(frame),
         });
-        if let Some(wake) = wake {
+        if let Some(wake) = output.screen.next_news() {
             self.clock.arm(Deadline::Presentation(output.id), wake);
         }
     }
 
-    /// Hears every screen: one of them woke the loop.
+    /// Hears every screen: one of them woke the loop, or what shows them, whose monitors may have changed.
     pub(crate) fn hear_screens(&mut self) {
+        let changed = self.outputs.backend.changed();
         let ids: Vec<OutputId> = self.outputs.iter().map(|output| output.id).collect();
         for id in ids {
             self.hear_screen(id);
+        }
+        if let Some(changed) = changed {
+            self.follow_monitors(changed);
         }
     }
 

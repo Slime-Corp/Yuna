@@ -747,6 +747,7 @@ pub fn refusal_json(refusal: &Refusal) -> Value {
         ),
         Refusal::TooManyOutputs(most) => ("too_many_outputs", json!({ "most": most })),
         Refusal::LastOutputOfSeat(output) => ("last_output_of_seat", json!({ "output": output.0 })),
+        Refusal::OutputsAreMonitors => ("outputs_are_monitors", json!({})),
         Refusal::OutputRefusedByLayout(why) => (
             "output_refused_by_layout",
             json!({ "layout": refusal_json(why) }),
