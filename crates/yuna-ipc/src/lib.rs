@@ -419,6 +419,9 @@ pub enum Refusal {
     /// The output is its seat's last one, which a seat keeps while it lives
     /// ([`Command::RemoveOutput`]).
     LastOutputOfSeat(OutputId),
+    /// Yuna is on a display, whose outputs are its monitors: they come and go as they are plugged in and out
+    /// ([`Command::AddOutput`], [`Command::RemoveOutput`]).
+    OutputsAreMonitors,
     /// The layout refuses the output's mode, for the reason it holds: most often an output that
     /// would pass the range of the layout's coordinates.
     OutputRefusedByLayout(Box<Refusal>),
@@ -514,6 +517,9 @@ impl fmt::Display for Refusal {
                 f,
                 "output {} is its seat's last one, and a seat keeps one while it lives",
                 output.0
+            ),
+            Refusal::OutputsAreMonitors => f.write_str(
+                "the outputs are the monitors plugged in: none is added nor removed by a command",
             ),
             Refusal::OutputRefusedByLayout(reason) => {
                 write!(f, "invalid output: the layout refuses it: {reason}")
@@ -756,6 +762,10 @@ mod tests {
                 "output 2 is its seat's last one, and a seat keeps one while it lives",
             ),
             (
+                Refusal::OutputsAreMonitors,
+                "the outputs are the monitors plugged in: none is added nor removed by a command",
+            ),
+            (
                 Refusal::OutputRefusedByLayout(Box::new(Refusal::InvalidValue)),
                 "invalid output: the layout refuses it: a value is not finite or out of range",
             ),
@@ -811,6 +821,7 @@ mod tests {
                 | Refusal::OutputPixelsPastBound { .. }
                 | Refusal::TooManyOutputs(_)
                 | Refusal::LastOutputOfSeat(_)
+                | Refusal::OutputsAreMonitors
                 | Refusal::OutputRefusedByLayout(_)
                 | Refusal::OutputRefusedByScreen(_)
                 | Refusal::RendererFailed(_)

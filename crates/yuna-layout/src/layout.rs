@@ -744,6 +744,26 @@ impl Layout {
         Ok(())
     }
 
+    /// Puts an output's top-left corner at `position`, on its own pixel grid, as a monitor moved on the
+    /// desk: its workspaces and its windows go with it, each as it was on it, and no other output
+    /// moves. Whether outputs overlap is the caller's to see, as for [`Layout::add_output`]. Refused,
+    /// changing nothing, for an unknown output or a position out of the coordinates' range.
+    pub fn move_output(&mut self, output: OutputId, position: Point) -> Result<(), LayoutError> {
+        let (si, oi) = self.output_index(output)?;
+        if !valid_coordinate(position.x) || !valid_coordinate(position.y) {
+            return Err(LayoutError::InvalidValue);
+        }
+        let output = &mut self.seats[si].outputs[oi];
+        let (x, y) = (output.scale.snap(position.x), output.scale.snap(position.y));
+        output.rect = Rect {
+            x,
+            y,
+            ..output.rect
+        };
+        self.tidy(si);
+        Ok(())
+    }
+
     /// Sets the space reserved along `output`'s edges by panels and bars (`OutputInsets`), in
     /// logical units. Tiled and floating windows are arranged inside the resulting working area;
     /// fullscreen windows still cover the whole output. A window whose asked size changes awaits

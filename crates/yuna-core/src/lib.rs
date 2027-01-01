@@ -49,6 +49,7 @@ mod keymap_file;
 mod layer_shell;
 mod locking;
 mod locks;
+mod monitors;
 mod output;
 mod output_objects;
 mod popups;
@@ -118,6 +119,7 @@ pub use input::{
 };
 pub use layer_shell::{MAX_LAYER_SURFACES, MAX_LAYER_SURFACES_PER_CLIENT};
 pub use locking::LOCKED;
+pub use monitors::{MonitorMode, MonitorSettings};
 pub use output::{InvalidOutput, MAX_OUTPUTS, OutputMode, RETIRED_GLOBAL_LIFETIME};
 pub use popups::{MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW};
 pub use screencopy::{MAX_CAPTURE_SESSIONS, MAX_CAPTURE_SESSIONS_PER_CLIENT};

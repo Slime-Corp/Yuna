@@ -714,6 +714,8 @@ fn start_compositor(
         },
         first_id: 1,
         outputs: headless.outputs.clone(),
+        // Headless, no backend has any.
+        monitors: settings.map_or_else(Vec::new, configuration::monitors),
         clock: ClockMode::Real,
         listen: true,
         layout: settings.map_or_else(|| Config::default().layout, configuration::layout_options),
@@ -901,6 +903,7 @@ fn start_seat_server(
         first_id: yuna_mcp::first_id(seat),
         // `seat create` gives its seat its output and its socket.
         outputs: Vec::new(),
+        monitors: Vec::new(),
         device: headless.device.clone(),
         clock: if headless.manual_clock {
             ClockMode::Manual
