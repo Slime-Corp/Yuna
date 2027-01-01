@@ -60,12 +60,12 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 - **M2.28, touch driven by a test**: done on 2026-12-31 ([rules](rules/touch.md)). An agent or a test puts fingers on a seat made with
   a touchscreen, by the tool `touch`, and the programs read them by `wl_touch`.
 - **M2.15, the other protocols**: done on 2027-01-01, each protocol on [its page](rules/README.md). One client's share of what all use is
-  [bounded](rules/a-clients-share.md). An answer of the owner's is left, on a viewport judged late ([debt](debt.md)).
+  [bounded](rules/a-clients-share.md).
 - **What Yuna writes itself**, decided on 2026-12-29: [the rule](rules/independence.md), and
   [when each part comes](plan/README.md#what-yuna-writes-itself-and-when). M2.21 is the first milestone that it changes.
-- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Three of its milestones go beside
-  2a, one at a time: M2.30 and M2.34, done, and
-  [M2.29](plan/m2.29-the-agents-server-on-uwuis-d-bus.md), under way. The others wait for 2a's gate.
+- **Stage 2b is framed**, on 2026-12-31: [its order](plan/README.md#the-order-of-stage-2b). Beside 2a go
+  M2.30 and M2.34, done, [M2.29](plan/m2.29-the-agents-server-on-uwuis-d-bus.md) and, since 2027-01-01,
+  [M2.31](plan/m2.31-the-kernels-display.md), under way. The others wait for 2a's gate.
 - **M2.34, the configuration**: done on 2026-12-31 ([rules](rules/configuration.md)). `yuna --headless --config` starts on a file, which no
   damage keeps from starting; `yuna --check-config` says what is wrong in it.
 - **Waiting for the owner**: M2.8b's frame on the laptop, and the GPU hung by another program
@@ -82,7 +82,7 @@ is done. Every milestone ends with the definition of done in [`AGENTS.md`](../AG
 |---|---|---|
 | 1 | Agents and tests drive Yuna without a screen; every layout behaviour a test | Done, 0.1 |
 | 2a | Yuna's own base, headless ([ROADMAP](ROADMAP.md)) | M2.1 to M2.10, M2.12, M2.14, M2.15, M2.18, M2.20 to M2.24, M2.26 to M2.28 done |
-| 2b | A desktop to log in to | M2.30 and M2.34 done; after 2a's gate, but for M2.29 |
+| 2b | A desktop to log in to | M2.30 and M2.34 done; after 2a's gate, but for M2.29 and M2.31 |
 | 2c | The features | After 2b's gate |
 
 ## Ideas

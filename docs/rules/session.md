@@ -3,8 +3,8 @@
 Concerns: `crates/map.toml`, `crates/yuna-core/src/tasks.rs`
 
 The *session* is what logind gives a login: the right to the screen, the keyboards and the mice of a seat. The *keeper* is the small
-program that holds it and starts Yuna. Nothing of this page is built: it is Stage 2b's, decided at its framing on 2026-12-31, and its crates to
-come are `yuna-session`, `yuna-keeper` and `yuna-kms`. The kernel is read at 7.4 and systemd at 262, in their sources; nothing was run.
+program that holds it and starts Yuna. Of this page only [the display's calls](the-kernels-display.md) are built: the rest is
+Stage 2b's, decided at its framing on 2026-12-31, in two crates to come, `yuna-session` and `yuna-keeper`. The kernel is read at 7.4 and systemd at 262, in their sources; nothing was run.
 
 ## Not built yet
 

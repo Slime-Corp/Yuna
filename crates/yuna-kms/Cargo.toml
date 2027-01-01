@@ -1,0 +1,19 @@
+[package]
+name = "yuna-kms"
+description = "The kernel's displays: Yuna's own calls to DRM and KMS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+proptest.workspace = true
+# The example waits for the kernel's events.
+rustix = { workspace = true, features = ["event"] }
+
+[lints]
+workspace = true

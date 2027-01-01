@@ -53,7 +53,7 @@ A bar, a dock or a wallpaper opens menus too (`get_popup`). The rules above hold
 ## Past an edge of the output
 
 - **A menu belongs to the output that shows its window**, and is kept within it as its client allows; what goes past an edge all the same
-  shows on the output beside, at that one's own scale, and takes the pointer there. An X11 menu too. Refused: cutting it at the edge, which
+  shows on the output beside, at that one's own scale, and takes the pointer there (owner). An X11 menu too. Refused: cutting it at the edge, which
   hides the end of a menu that asks no adjustment. Which output holds the menu of a window seen on two is decided with the interactive move,
   at Stage 2c: until then a window shows on one alone. Checked by `a_popup_past_the_edge_shows_on_the_output_beside`,
   `a_bars_menu_past_the_edge_takes_the_pointer_on_the_output_beside` and
