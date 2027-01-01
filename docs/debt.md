@@ -201,9 +201,9 @@ read again.
   protocol modules follow
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));
   wayland 1.26 applies only what the child committed
-  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, larger than the buffer that it
-  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window. Asked of
-  the owner on 2026-12-31: whether [the rule that a commit is judged before it applies](rules/protocol-modules.md) takes this exception until then. And a
+  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, out of the buffer that it
+  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window;
+  [the rule that a commit is judged before it applies](rules/protocol-modules.md) takes this exception until M2.16. And a
   synchronised subsurface whose parent is destroyed stays synchronised without a parent, so its
   commits never apply until it is attached again (`compositor/handlers.rs:549`), where Yuna's
   queue makes it a root
