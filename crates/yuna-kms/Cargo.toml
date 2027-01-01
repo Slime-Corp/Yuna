@@ -8,15 +8,17 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rustix = { workspace = true, features = ["fs"] }
+libloading.workspace = true
+rustix = { workspace = true, features = ["event", "fs"] }
 tracing.workspace = true
 yuna-output = { path = "../yuna-output" }
 yuna-types = { path = "../yuna-types" }
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 proptest.workspace = true
-# The example waits for the kernel's events.
-rustix = { workspace = true, features = ["event"] }
+# The example's clock.
+rustix = { workspace = true, features = ["time"] }
 
 [lints]
 workspace = true

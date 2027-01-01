@@ -42,7 +42,8 @@ const LINEAR: u64 = 0;
 /// The largest framebuffer.
 const LARGEST: (u32, u32) = (16_384, 16_384);
 
-/// The display device, played.
+/// The display device, played. Its clones are the same one.
+#[derive(Clone)]
 pub struct PlayedKernel {
     device: Rc<RefCell<Device>>,
     clock: Rc<dyn Fn() -> Duration>,
@@ -133,6 +134,8 @@ pub enum Unreadable {
     Card,
     /// Each connector.
     Connectors,
+    /// Each monitor's EDID, which the kernel has just replaced.
+    Edids,
 }
 
 /// What the player asked.
@@ -827,6 +830,13 @@ impl Player {
         }
     }
 
+    /// No flip to come is lost nor late any more, those of a CRTC that drives nothing now included.
+    pub fn flip_in_time(&self) {
+        for crtc in &mut self.device.borrow_mut().crtcs {
+            (crtc.lost, crtc.late) = (0, 0);
+        }
+    }
+
     /// The link to the monitor of `connector` fails: the kernel says so by a property, and asks to light it again.
     pub fn break_link(&self, connector: &str) {
         let mut device = self.device.borrow_mut();
@@ -926,9 +936,10 @@ impl Player {
         crtc.map_or_else(Vec::new, |crtc| crtc.shown.clone())
     }
 
-    /// How many events are to come or wait to be read: a real file stays readable until they are.
-    pub fn unread(&self) -> usize {
-        self.device.borrow().events.len()
+    /// When the soonest event that was not read comes, or came: a real file is readable from then on, until it is read.
+    pub fn next_event(&self) -> Option<Duration> {
+        let device = self.device.borrow();
+        device.events.iter().map(|(at, _)| *at).min()
     }
 
     /// How many blobs, buffers and framebuffers the file still holds: what a compositor that forgets some leaks.
@@ -1053,6 +1064,9 @@ impl Kernel for PlayedKernel {
 
     fn blob(&self, id: BlobId) -> Result<Vec<u8>> {
         let device = self.device();
+        if device.orders.unreadable == Some(Unreadable::Edids) {
+            return Err(Errno::NOENT);
+        }
         let blob = device.blobs.get(&id).ok_or(Errno::NOENT)?;
         Ok(blob.bytes.clone())
     }

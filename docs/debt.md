@@ -344,6 +344,15 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - Two things are tested nowhere when outputs move, a monitor having come or left: an X11 window on a monitor that its user put left of or above the others, at negative
   coordinates, and the pointer, which stays at its place in the layout and so may be on another monitor. Paid with the
   [first light](plan/m2.35-first-light.md).
+- A card or a connector that gives an error when it is read, as a monitor is plugged in, leaves that monitor dark until the next event of the system's (`yuna-kms`,
+  `plugged`). Kept: what would try again is a timer. Looked at with the [first light](plan/m2.35-first-light.md).
+- A frame that never shows is noticed at once only if something asked when it shows; else by the next frame. So a monitor whose first frame is lost stays black, and one whose
+  last is keeps the picture before, until something changes. Only a faulty driver loses one, and no program runs on a display yet. Paid with the display's own thread
+  ([M2.36](plan/m2.36-frames-on-a-real-screen.md)), which hears of each flip.
+- A monitor whose link fails is lit again at each event that says so, without a limit (`Held::look_again`): a driver that announced a failure for each try would hold
+  the loop a second each time. Whether one does was not looked for; the played kernel's link is mended at once. Bounded with the display's own thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
+- No test holds that buffers are made on the card's render node, that they are black from the start, nor that another card's events are passed over: the test machine has
+  one card, without such a node, whose memory is black anyway. Seen by the owner's [run on real monitors](owner-runs.md).
 - While the only monitors plugged in are all refused, a locker never hears `locked`: each output is waited for, and a dark one shows no frame. No program runs on a
   display yet. Paid with [the lock on the desktop](plan/m2.38-the-lock-on-the-desktop.md).
 - While another program has the display, each change is still drawn, then lost (`showing.rs`, `frame_not_wanted`): a video on Yuna would take the GPU

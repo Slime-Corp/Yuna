@@ -1,10 +1,12 @@
 //! Writes C's own account of what `yuna_kms::uapi` lists, once against the kernel's headers and once against libdrm's
-//! copy of them, compiles both, and links libdrm and libdisplay-info. A name that a header lacks does not compile.
+//! copy of them, compiles both, and links libdrm and libdisplay-info. A name that a header lacks does not compile. Nor does
+//! a function of libgbm or libudev whose types are not those that Yuna wrote, nor a number of theirs.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::Command;
 
+use yuna_kms::libraries::{Function, GBM_FUNCTIONS, GBM_NUMBERS, UDEV_FUNCTIONS};
 use yuna_kms::uapi::{NUMBERS, STRUCTURES};
 
 fn main() {
@@ -33,6 +35,14 @@ fn main() {
             .arg(&object));
         objects.push(object);
     }
+    let libraries = out.join("libraries.c");
+    std::fs::write(&libraries, declared()).expect("room for a file");
+    run(Command::new("cc")
+        .args(["-std=c11", "-Werror", "-fsyntax-only"])
+        .args(["-I", &from_the_shell("YUNA_LIBGBM_HEADERS")])
+        .args(["-I", &from_the_shell("YUNA_LIBUDEV_HEADERS")])
+        .args(["-I", &from_the_shell("YUNA_LIBDRM_HEADERS")])
+        .arg(libraries));
     run(Command::new("ar")
         .arg("crs")
         .arg(out.join("libyuna_account.a"))
@@ -75,6 +85,65 @@ fn account(whose: &str) -> String {
     writeln!(code, "}};\nconst size_t yuna_{whose}_count = sizeof yuna_{whose}_account / sizeof *yuna_{whose}_account;")
         .expect("a text");
     code
+}
+
+/// Each function of libgbm and libudev that Yuna calls, pointed to by the type that Yuna gives it; each number.
+fn declared() -> String {
+    let mut code =
+        String::from("#include <gbm.h>\n#include <drm_fourcc.h>\n#include <libudev.h>\n");
+    let gbm = [("Device", "struct gbm_device"), ("Object", "struct gbm_bo")];
+    let udev = [
+        ("Context", "struct udev"),
+        ("Monitor", "struct udev_monitor"),
+        ("Device", "struct udev_device"),
+    ];
+    for (functions, pointed) in [(GBM_FUNCTIONS, &gbm[..]), (UDEV_FUNCTIONS, &udev[..])] {
+        for Function {
+            name,
+            arguments,
+            result,
+        } in functions
+        {
+            let arguments: Vec<String> = arguments.iter().map(|it| in_c(it, pointed)).collect();
+            let arguments = match &arguments[..] {
+                [] => "void".to_owned(),
+                some => some.join(", "),
+            };
+            let result = in_c(result, pointed);
+            writeln!(code, "{result} (*yuna_{name})({arguments}) = {name};").expect("a text");
+        }
+    }
+    for (name, number) in GBM_NUMBERS {
+        writeln!(code, "_Static_assert({name} == {number}ull, \"{name}\");").expect("a text");
+    }
+    code.push_str("_Static_assert(sizeof(union gbm_bo_handle) == 8, \"a handle\");\n");
+    code.push_str("_Static_assert(sizeof(dev_t) == 8, \"a device's number\");\n");
+    code
+}
+
+/// C's name of Rust's type `name`, where `pointed` are the structures that Yuna only points to.
+fn in_c(name: &str, pointed: &[(&str, &str)]) -> String {
+    if let Some(of) = name.strip_prefix("*mut ") {
+        return format!("{} *", in_c(of, pointed));
+    }
+    if let Some(of) = name.strip_prefix("*const ") {
+        return format!("const {} *", in_c(of, pointed));
+    }
+    let known = [
+        ("", "void"),
+        ("c_void", "void"),
+        ("c_char", "char"),
+        ("c_int", "int"),
+        ("u32", "uint32_t"),
+        ("u64", "uint64_t"),
+        ("Handle", "union gbm_bo_handle"),
+    ];
+    let mut all = pointed.iter().chain(&known);
+    let found = all.find(|(rust, _)| *rust == name);
+    found
+        .unwrap_or_else(|| panic!("no type of C for {name}"))
+        .1
+        .to_owned()
 }
 
 fn from_the_shell(name: &str) -> String {

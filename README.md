@@ -36,6 +36,9 @@ nix develop -c cargo run -- --help
 nix develop -c cargo run -- --headless    # prints WAYLAND_DISPLAY=<socket>; Ctrl-C stops it
 ```
 
+On a real screen, once the desktop comes, it will need Linux 6.8 or later and a graphics driver with the kernel's atomic
+calls.
+
 Yuna's package runs without the shell, with its own Mesa and Xwayland:
 
 ```sh

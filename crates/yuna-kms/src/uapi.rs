@@ -256,6 +256,8 @@ numbers! {
         CloseFramebuffer: DRM_IOCTL_MODE_CLOSEFB = read_write(0xd0),
     }
     constants {
+        /// Has a file give up the display, if it has it: a call without an argument.
+        DRM_IOCTL_DROP_MASTER: Opcode = opcode::none(b'd', 0x1f),
         /// Whether [`FramebufferCommand`] takes modifiers.
         DRM_CAP_ADDFB2_MODIFIERS: u64 = 0x10,
         /// Asks for the atomic calls, and for every plane with them.
