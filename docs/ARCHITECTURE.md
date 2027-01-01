@@ -118,6 +118,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, or Yuna's own arrow; a theme is read from files, so from a task (`drawing/named_cursors.rs`); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
+| `yuna-kms` | the calls to the kernel's displays, DRM and KMS, behind one trait, not yet wired ([rules](rules/the-kernels-display.md)); level 2 of the map, with `unsafe` code | rustix |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
@@ -1433,6 +1434,8 @@ and each test file's documentation says what the file covers.
 - **The cursor themes**: `crates/yuna-cursor/tests/`: `pictures.rs`, a cursor's file, right, faulty or hostile; `themes.rs`, which
   theme's cursor is found. `references/cursor/` gives `yuna-cursor` and libXcursor the same random files and folders, and by hand the
   machine's own themes. In the captures: `tests/headless/named_cursors.rs`, with a theme made for the tests.
+- **The kernel's displays**: `references/kms/` compares each structure and number of `yuna-kms` with the kernel's headers and libdrm's; the
+  test machine runs its example `describe` on the screens that its kernel plays.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
   compares random sessions, the generated types and the trace with libwayland's. `crates/yuna-wayland-generator/tests/` reads
@@ -1556,7 +1559,8 @@ To add a test:
   (`crates/yuna/tests/headless/input_fuzzing.rs`). `scripts/fuzz.sh` runs them in the `fuzz` shell,
   on a pinned nightly toolchain, and `fuzz.yml` weekly.
 - [`references/`](../references/wayland/Cargo.toml): the libraries that judge what Yuna writes itself, in projects of their own as
-  `fuzz/` is. `cursor/` gives libXcursor and `yuna-cursor` the same cursor themes. `dbus/` keeps Yuna's former client of D-Bus beside `uwui-dbus`. `loop/` plays the same scripts on calloop and on
+  `fuzz/` is. `cursor/` gives libXcursor and `yuna-cursor` the same cursor themes. `dbus/` keeps Yuna's former client of D-Bus beside `uwui-dbus`. `kms/` compares
+  `yuna-kms` with the kernel's headers and libdrm's. `loop/` plays the same scripts on calloop and on
   `yuna-loop`. `wayland/` sends the same bytes to libwayland
   and to `yuna-wayland`, and measures what a message costs on each.
 - `deny.toml`: the dependency policy. `clippy.toml`: the rule that every thread goes through

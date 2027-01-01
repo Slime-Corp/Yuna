@@ -132,6 +132,12 @@
         # alone links it.
         YUNA_LIBXCURSOR = "${pkgs.lib.getLib pkgs.libxcursor}/lib";
 
+        # The kernel's headers and libdrm, which judge Yuna's own calls to the display (references/kms): that project
+        # alone reads the first and links the second.
+        YUNA_LINUX_HEADERS = "${pkgs.linuxHeaders}/include/drm";
+        YUNA_LIBDRM_HEADERS = "${pkgs.lib.getDev pkgs.libdrm}/include/libdrm";
+        YUNA_LIBDRM = "${pkgs.lib.getLib pkgs.libdrm}/lib";
+
         # The official descriptions of Wayland's protocols, from which crates/yuna-wayland-generator
         # writes Yuna's code of them: the core's comes with libwayland's sources.
         YUNA_WAYLAND_XML = "${pkgs.wayland-scanner.out}/share/wayland";
@@ -311,6 +317,34 @@
           mainProgram = "compose";
         };
       });
+
+      # What the test machine runs of the display's calls (crates/yuna-kms/examples/describe.rs), built from that
+      # crate alone: a change elsewhere builds nothing again.
+      describe = yuna.overrideAttrs (old: {
+        pname = "yuna-describe";
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [
+            ./Cargo.toml
+            ./Cargo.lock
+            ./crates/yuna-kms
+          ];
+        };
+        cargoBuildFlags = [
+          "--package"
+          "yuna-kms"
+          "--example"
+          "describe"
+        ];
+        installPhase = ''
+          install -D "$(find target -path '*/release/examples/describe')" $out/bin/describe
+        '';
+        postInstall = null;
+        meta = old.meta // {
+          description = "Prints what a display device has";
+          mainProgram = "describe";
+        };
+      });
     in
     {
       packages.${system} = {
@@ -320,7 +354,10 @@
 
       # The test machine, with a played screen and a real login (docs/rules/test-machine.md):
       # scripts/desktop-tests.sh runs it, and `nix flake check` would too.
-      checks.${system}.desktop-tests = pkgs.testers.runNixOSTest ./desktop-tests/machine.nix;
+      checks.${system}.desktop-tests = pkgs.testers.runNixOSTest {
+        imports = [ ./desktop-tests/machine.nix ];
+        nodes.machine.environment.systemPackages = [ describe ];
+      };
 
       devShells.${system} = {
         default = pkgs.mkShell shell;

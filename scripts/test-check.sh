@@ -187,6 +187,8 @@ expect_stopped references "a source run after another disabled it, otherwise tha
     "sed -i 's/.filter(|entry| entry.enabled) else/.filter(|_| true) else/' crates/yuna-loop/src/event_loop.rs"
 expect_stopped references "a cursor taken from another size than by libXcursor" "the_same_file_gives_the_same_pictures \\.\\.\\. FAILED" \
     "sed -i 's/its_size.abs_diff(size) < nearest/its_size.abs_diff(size) <= nearest/' crates/yuna-cursor/src/pictures.rs"
+expect_stopped references "a field of the kernel's written at another place" "every_structure_and_number_is_the_kernels \\.\\.\\. FAILED" \
+    "sed -i 's/^        min_width: u32,$/        min_width: u64,/' crates/yuna-kms/src/uapi.rs"
 expect_stopped rustdoc "a broken link in the code's documentation" "Nowhere" \
     "printf '\n/// See [Nowhere].\npub fn documented() {}\n' >> crates/yuna-layout/src/lib.rs"
 expect_stopped dependencies "a crate under a licence GPL-3.0-or-later cannot take" "BUSL" \
