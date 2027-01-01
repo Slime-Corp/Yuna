@@ -6,6 +6,7 @@
 //!
 //! - [`Kernel`]: the calls, in Yuna's own types. Nothing else of Yuna knows their numbers.
 //! - [`Card`]: the real side, on the file of a display device.
+//! - [`Monitor`]: which monitor is plugged in, from its EDID.
 //! - [`uapi`]: the kernel's structures and numbers, as its headers give them; `references/kms` compares each
 //!   with those headers and with libdrm.
 //!
@@ -19,10 +20,12 @@
 //! It never opens a device: whoever holds the session does, and gives its file.
 
 mod card;
+mod edid;
 mod kernel;
 pub mod uapi;
 
 pub use card::Card;
+pub use edid::Monitor;
 pub use kernel::{
     BlobId, BufferHandle, Commit, Connection, Connector, ConnectorId, CrtcId, Crtcs, EncoderId,
     Event, Framebuffer, FramebufferId, Kernel, Object, Plane, PlaneId, PlaneLayout, Property,
