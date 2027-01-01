@@ -15,7 +15,6 @@ use yuna_types::{OutputId, Point, Rect, Scale};
 use crate::clock::Deadline;
 use crate::drawing::recovery::{AGAIN_AFTER, MOST_TRIES};
 use crate::output::{OutputMode, OutputState};
-use crate::rest::DrawCause;
 use crate::state::State;
 use yuna_motion::Change;
 
@@ -129,6 +128,8 @@ impl State {
         self.place_monitors();
         if changed == Changed::Anew {
             self.try_the_failing_anew();
+        }
+        if changed == Changed::Anew || !self.outputs.is_empty() {
             self.outputs.looks = 0;
         }
         if is_any_there && self.outputs.is_empty() && self.outputs.looks < MOST_TRIES {
@@ -258,12 +259,15 @@ impl State {
                     "a monitor is refused as it was driven: it gets what the display takes"
                 );
                 let before = output.slowed_from.unwrap_or(own.screen());
-                if let Err(why) = self.configure_output(id, slower) {
-                    tracing::error!(output = id.0, monitor, %why, "a monitor stays dark");
+                match self.configure_output(id, slower) {
+                    Ok(()) => {
+                        self.outputs[index].slowed_from = Some(before);
+                        continue;
+                    }
+                    Err(why) => {
+                        tracing::error!(output = id.0, monitor, %why, "a monitor stays dark");
+                    }
                 }
-                self.outputs[index].slowed_from = Some(before);
-                self.schedule_refresh_for_content(id, DrawCause::OutputChange);
-                continue;
             }
             if fits.is_none() {
                 beyond_help.push(id);
@@ -306,7 +310,9 @@ impl State {
     fn try_the_failing_anew(&mut self) {
         for index in 0..self.outputs.len() {
             if self.outputs[index].screen.is_dark() || self.has_failed(index) {
-                self.outputs[index].tries.lost = 0;
+                // One lost still has its next frame's fate asked of the screen.
+                let lost = &mut self.outputs[index].tries.lost;
+                *lost = (*lost).min(1);
                 self.screen_is_back(index);
             }
         }

@@ -643,8 +643,8 @@ impl Device {
         crtcs.any(|at| is_busy(&self.crtcs[*at])) || checked.alone.iter().any(settling)
     }
 
-    /// Does what `checked` says, at `now`.
-    fn apply(&mut self, checked: Checked, token: Option<u64>, now: Duration) {
+    /// Does what `checked` says, at `now`. What `is_waited_for` shows, or the commit would not have come back.
+    fn apply(&mut self, checked: Checked, token: Option<u64>, now: Duration, is_waited_for: bool) {
         self.values = checked.values;
         self.settling.retain(|_, until| *until > now);
         let until = now + SETTLES_IN;
@@ -680,7 +680,7 @@ impl Device {
                     (refresh_at(&mode, crtc.began, after), refresh)
                 }
             };
-            if crtc.lost > 0 {
+            if crtc.lost > 0 && !is_waited_for {
                 crtc.lost -= 1;
                 crtc.stuck = true;
                 continue;
@@ -1149,7 +1149,7 @@ impl Kernel for PlayedKernel {
         if commit != Commit::Settle && device.is_busy(&checked, now) {
             return Err(Errno::BUSY);
         }
-        device.apply(checked, token, now);
+        device.apply(checked, token, now, commit == Commit::Settle);
         Ok(())
     }
 
