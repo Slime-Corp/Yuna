@@ -25,7 +25,8 @@ how the kernel is made to drive them is in [a page of its own](driving-monitors.
   **One that was slowed for want of room gets its rate back when another leaves**, and only then: a change of rate turns it dark for a moment, which nothing that the user did would explain.
   Checked by `a_monitor_slowed_gets_its_rate_back_once_another_leaves`.
 - **A monitor that the kernel refuses as it runs gets what it takes instead**: the same size near 60 Hz. One that it takes at nothing loses its output while another is lit, or its windows
-  would be where nobody sees them; it is asked for again at the next change. While none is lit, they keep their outputs, and are tried as any [whose frames fail](frames-that-fail.md). Checked by
+  would be where nobody sees them; it is asked for again at the next change. While none is lit, they keep their outputs, and are tried as any [whose frames fail](frames-that-fail.md). So are the monitors when none could be opened: no output is left whose frame would be. Checked by
+  `no_monitor_opened_is_asked_again`,
   `a_monitor_refused_as_it_runs_gets_less_then_leaves`, `a_monitor_that_stays_dark_keeps_no_window` and `a_monitor_refused_for_good_is_not_asked_for_ever`.
 - **What the system tells is not what a refusal tells** (`Changed`): after the first, each output that is dark or failing is tried anew, however many times it was; after the second,
   that would never end. Checked by the same and by `a_monitor_refused_as_it_opens_is_not_asked_for_ever`.

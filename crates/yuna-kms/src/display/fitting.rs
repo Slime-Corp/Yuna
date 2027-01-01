@@ -127,8 +127,7 @@ impl<K: Kernel> Held<K> {
 
     /// Finds the monitor named `name`, its modes with the kernel's own.
     fn find(&self, name: &str) -> Result<super::Plugged, Refused> {
-        let plugged = self.plugged(false);
-        let plugged = plugged.map_err(refused("the card does not say what its connectors are"))?;
+        let (plugged, _) = self.plugged(false);
         let mut plugged = plugged.into_iter();
         let found = plugged.find(|(_, monitor, _)| monitor.identity.name == name);
         found.ok_or_else(|| Refused(format!("there is no monitor {name}")))

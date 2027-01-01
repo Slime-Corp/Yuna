@@ -40,7 +40,7 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
 - **A link that fails is made again when the kernel tells of a change**: it turns the monitor dark and leaves it so. Checked by `a_link_that_failed_is_made_again`.
 - **Whatever may change what can be driven is told once**, for the core to ask again: a connector that changed, a refusal, the display that is back. A monitor refused as it is opened is
   not: the core has its answer, and would ask the same without end. Checked by `a_monitor_refused_as_it_opens`.
-- **A card that does not answer says nothing of its monitors**: none is taken for unplugged. Checked by `a_card_that_is_not_read_loses_no_monitor`.
+- **A card that does not answer, or a connector, says nothing of its monitors**: none is taken for unplugged. Checked by `a_card_that_is_not_read_loses_no_monitor`.
 - **At another rate, a monitor keeps its picture**: nothing else would draw it again. Checked by `a_monitor_keeps_its_picture_at_another_rate`.
 - **What is made is let go of**: a buffer's handle once its framebuffer exists, a mode's blob once it is committed, a framebuffer once its monitor shows
   another. Checked by `a_display_leaves_nothing_behind`.

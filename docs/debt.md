@@ -330,6 +330,9 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - Lighting a monitor, changing its mode or turning it off stops Yuna's loop until the kernel is done, a second or more
   (`yuna-kms`, `Commit::Settle`): every other output waits meanwhile. No program runs on it yet. Paid with the display's own
   thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
+- Two things are tested nowhere when outputs move, a monitor having come or left: an X11 window on a monitor that its user put left of or above the others, at negative
+  coordinates, and the pointer, which stays at its place in the layout and so may be on another monitor. Paid with the
+  [first light](plan/m2.35-first-light.md).
 - While the only monitors plugged in are all refused, a locker never hears `locked`: each output is waited for, and a dark one shows no frame. No program runs on a
   display yet. Paid with [the lock on the desktop](plan/m2.38-the-lock-on-the-desktop.md).
 - While another program has the display, each change is still drawn, then lost (`showing.rs`, `frame_not_wanted`): a video on Yuna would take the GPU

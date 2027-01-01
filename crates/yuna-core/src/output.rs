@@ -16,7 +16,9 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_ipc::Refusal;
 use yuna_layout::{OutputConfig, Placed};
 use yuna_motion::{Change, Drawn};
-use yuna_output::{Aim, Backend, Drawings, InvalidMode, Mode, RefreshAt, Refused, Screen};
+use yuna_output::{
+    Aim, Backend, Drawings, Identity, InvalidMode, Mode, RefreshAt, Refused, Screen,
+};
 use yuna_types::{EPSILON, FrameId, OutputId, Point, Rect, SeatId, WindowId};
 
 use crate::Error;
@@ -251,8 +253,10 @@ pub(crate) struct Outputs {
     pub backend: Box<dyn Backend>,
     /// What the user asks of the monitors, in the user's order, each connector once.
     pub monitors: Vec<MonitorSettings>,
-    /// The connectors that had a monitor at the last look.
-    plugged: Vec<String>,
+    /// Who the monitors were at the last look.
+    plugged: Vec<Identity>,
+    /// How many times in a row the monitors were looked at again, none being lit (`monitors.rs`).
+    pub looks: u32,
     next_id: u64,
     next_frame: u64,
     /// The mode `Command::AddOutput` takes each value it leaves out from: `OutputMode::default()`,
@@ -268,6 +272,7 @@ impl Outputs {
             backend,
             monitors: Vec::new(),
             plugged: Vec::new(),
+            looks: 0,
             next_id: first_id,
             next_frame: 1,
             default_mode: OutputMode::default(),
@@ -293,9 +298,9 @@ impl Outputs {
 
     /// Whether a monitor left since it was last asked; `plugged` are those there now.
     pub(crate) fn has_one_left(&mut self, plugged: Vec<yuna_output::Monitor>) -> bool {
-        let names = plugged.into_iter().map(|monitor| monitor.identity.name);
-        let before = std::mem::replace(&mut self.plugged, names.collect());
-        before.iter().any(|name| !self.plugged.contains(name))
+        let plugged = plugged.into_iter().map(|monitor| monitor.identity);
+        let before = std::mem::replace(&mut self.plugged, plugged.collect());
+        before.iter().any(|who| !self.plugged.contains(who))
     }
 
     /// What the user asks of the monitor of connector `name`: nothing, by default.
@@ -774,7 +779,10 @@ impl State {
             )
         });
         let output = &mut self.outputs[index];
-        (output.mode, output.slowed_from) = (mode, None);
+        output.mode = mode;
+        if mode.screen() != old.screen() {
+            output.slowed_from = None;
+        }
         if let Some(target) = target {
             let old = std::mem::replace(&mut output.target, target);
             self.flight_resized(index, old);

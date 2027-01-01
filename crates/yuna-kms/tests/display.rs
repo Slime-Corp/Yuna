@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor, Player};
+use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor, Player, Unreadable};
 use yuna_kms::uapi::DRM_MODE_FLAG_INTERLACE;
 use yuna_kms::{Buffer, Buffers, Crtcs, Display};
 use yuna_output::{
@@ -550,16 +550,18 @@ fn a_monitor_refused_as_it_opens() {
     assert_eq!(bench.display.changed(), Some(Changed::Refused));
 }
 
-/// A card that does not say what its connectors are says nothing of a monitor that left.
+/// A card that does not say what its connectors are, or what one has, says nothing of a monitor that left.
 #[test]
 fn a_card_that_is_not_read_loses_no_monitor() {
     let mut bench = Bench::new(vec![monitor(&[60])]);
     let mut all = bench.open_all();
-    bench.player.be_unreadable(true);
-    bench.display.look_again();
-    assert_eq!(all[0].screen.news(bench.now()), None);
-    bench.player.be_unreadable(false);
-    bench.show(&mut all[0]);
+    for unreadable in [Unreadable::Card, Unreadable::Connectors] {
+        bench.player.be_unreadable(Some(unreadable));
+        bench.display.look_again();
+        assert_eq!(all[0].screen.news(bench.now()), None, "{unreadable:?}");
+        bench.player.be_unreadable(None);
+        bench.show(&mut all[0]);
+    }
 }
 
 /// Another rate leaves the picture where it is; another size needs another.

@@ -580,6 +580,21 @@ fn a_monitor_slowed_gets_its_rate_back_once_another_leaves() {
     assert_eq!(story.lit(), lit(&[("DP-2", 240.0), ("DP-1", 60.0)]));
     assert_rests(&mut story.compositor);
 
+    // Another monitor in the place of one counts as one that left; another scale changes nothing of it.
+    let second = story.compositor.outputs()[1];
+    let scaled = OutputMode::new(1920, 1080, 60.0, 1.5).expect("a mode");
+    let configured = story.compositor.configure_output(second, scaled);
+    configured.expect("the monitor has it");
+    let other = PlayedMonitor::new(1920, 1080, &[60]).with_edid(edid());
+    story.plug("DP-2", Some(other));
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-1", 240.0), ("DP-2", 60.0)]));
+    story.unplug("DP-1");
+    story.plug("DP-2", monitor(&[240, 60]));
+    story.plug("DP-1", monitor(&[240, 60]));
+    story.settle();
+    assert_eq!(story.lit(), lit(&[("DP-2", 240.0), ("DP-1", 60.0)]));
+
     // One refused as it ran counts too; one that its user asked to be slow does not.
     story.weaken("DP-2", pixels(150));
     story.settle();
@@ -686,6 +701,55 @@ fn a_monitor_refused_as_it_opens_is_not_asked_for_ever() {
     story.look_again();
     story.settle();
     assert_eq!(story.lit(), lit(&[("DP-1", 240.0), ("DP-2", 60.0)]));
+    assert_rests(&mut story.compositor);
+}
+
+/// The kernel refuses every monitor as it is opened, though its test passes: they are asked again each second, ten times,
+/// and when the system tells of anything.
+#[test]
+fn no_monitor_opened_is_asked_again() {
+    let plugged = || vec![monitor(&[60]), monitor(&[60])];
+    for refused in [5, u32::MAX] {
+        let mut story = Story::new(plugged(), vec![off("DP-1")]);
+        story.unplug("DP-2");
+        story.settle();
+        assert_eq!(story.lit(), lit(&[("DP-1", 60.0)]));
+        let looks = story.shared.looks.get();
+        story.player.refuse(refused);
+        story.plug("DP-2", monitor(&[60]));
+        story.wait(20 * SECOND);
+        if refused == u32::MAX {
+            assert_eq!(story.lit(), []);
+            let looks = story.shared.looks.get() - looks;
+            assert!((10..15).contains(&looks), "{looks} looks");
+            assert_rests(&mut story.compositor);
+            story.player.refuse(0);
+            story.look_again();
+            story.settle();
+        }
+        assert_eq!(story.lit(), lit(&[("DP-2", 60.0)]));
+        assert_eq!(story.is_on().as_deref(), Some("DP-2"));
+        assert_rests(&mut story.compositor);
+    }
+    let refuse = |player: &Player| player.refuse(2);
+    let mut story = Story::prepared(plugged(), vec![], refuse);
+    story.wait(2 * SECOND);
+    assert!(!story.lit().is_empty());
+}
+
+/// A monitor whose flips never came is tried anew once the system tells of anything.
+#[test]
+fn a_monitor_whose_flips_never_came_is_tried_anew() {
+    let mut story = Story::new(vec![monitor(&[240])], vec![]);
+    story.player.lose("DP-1", u32::MAX);
+    story.commit(BLUE);
+    story.wait(60 * SECOND);
+    assert_rests(&mut story.compositor);
+    story.player.lose("DP-1", 0);
+    let shown = story.shown("DP-1");
+    story.look_again();
+    story.settle();
+    assert!(story.shown("DP-1") > shown);
     assert_rests(&mut story.compositor);
 }
 

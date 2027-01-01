@@ -126,13 +126,22 @@ struct Device {
     orders: Orders,
 }
 
+/// What of a played card gives an error when it is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreadable {
+    /// What its objects are.
+    Card,
+    /// Each connector.
+    Connectors,
+}
+
 /// What the player asked.
 #[derive(Default)]
 struct Orders {
     /// How many of the next commits are refused though their test passes.
     refuse: u32,
-    /// Whether nothing says what the card holds.
-    unreadable: bool,
+    /// What gives an error when it is read.
+    unreadable: Option<Unreadable>,
     /// Another program has the display.
     taken_back: bool,
     /// The most pixels a second, in thousands, that the CRTCs give together.
@@ -764,8 +773,8 @@ impl Player {
         self.device.borrow_mut().orders.refuse = commits;
     }
 
-    /// The card does not say what it holds, or does again.
-    pub fn be_unreadable(&self, unreadable: bool) {
+    /// Has `unreadable` give an error when it is read; nothing any more when none.
+    pub fn be_unreadable(&self, unreadable: Option<Unreadable>) {
         self.device.borrow_mut().orders.unreadable = unreadable;
     }
 
@@ -974,7 +983,7 @@ impl Kernel for PlayedKernel {
 
     fn resources(&self) -> Result<Resources> {
         let device = self.device();
-        if device.orders.unreadable {
+        if device.orders.unreadable == Some(Unreadable::Card) {
             return Err(Errno::IO);
         }
         Ok(Resources {
@@ -986,6 +995,9 @@ impl Kernel for PlayedKernel {
 
     fn connector(&self, id: ConnectorId, _probe: bool) -> Result<Connector> {
         let device = self.device();
+        if device.orders.unreadable == Some(Unreadable::Connectors) {
+            return Err(Errno::IO);
+        }
         let found = device.connectors.iter().find(|it| it.id == id);
         let connector = found.ok_or(Errno::NOENT)?;
         let plugged = connector.monitor.as_ref();

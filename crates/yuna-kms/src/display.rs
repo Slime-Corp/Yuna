@@ -208,21 +208,26 @@ fn refused(why: &'static str) -> impl Fn(Errno) -> Refused {
 
 impl<K: Kernel> Held<K> {
     /// Every monitor that is plugged in and that Yuna can drive: as the kernel last saw them, or with `probe` as they
-    /// answer now, which takes time.
-    fn plugged(&self, probe: bool) -> Result<Vec<Plugged>, Errno> {
-        let resources = self.kernel.resources();
-        let connectors = resources.inspect_err(
-            |why| tracing::error!(%why, "the card does not say what its connectors are"),
-        )?;
-        let connectors = connectors.connectors;
+    /// answer now, which takes time. Then the connectors of which nothing is known, as they are not read.
+    fn plugged(&self, probe: bool) -> (Vec<Plugged>, Vec<ConnectorId>) {
+        let connectors = match self.kernel.resources() {
+            Ok(resources) => resources.connectors,
+            Err(why) => {
+                tracing::error!(%why, "the card does not say what its connectors are");
+                let driven = self.driven.values();
+                return (Vec::new(), driven.map(|it| it.drive.connector).collect());
+            }
+        };
+        let mut unread = Vec::new();
         let read = connectors.into_iter().filter_map(|id| {
             self.monitor(id, probe).unwrap_or_else(|why| {
-                // One that left meanwhile, most often.
                 tracing::warn!(connector = id.0, %why, "a connector is not read");
+                // It is gone, or there and silent.
+                unread.extend((why != Errno::NOENT).then_some(id));
                 None
             })
         });
-        Ok(read.collect())
+        (read.collect(), unread)
     }
 
     /// The monitor of connector `id`; none when there is none that Yuna can drive.
@@ -310,17 +315,16 @@ impl<K: Kernel> Held<K> {
     /// Marks the driven monitors that left, one replaced by another included, and has the core hear of it.
     fn find_unplugged(&mut self) {
         // Asked anew: what the kernel last saw may be older than the event.
-        let Ok(plugged) = self.plugged(true) else {
-            // Nothing says that one left.
-            return;
-        };
+        let (plugged, unread) = self.plugged(true);
         self.is_probed = true;
         let mut has_left = false;
         for driven in self.driven.values_mut().filter(|driven| !driven.unplugged) {
             let mut there = plugged.iter();
-            driven.unplugged = !there.any(|(connector, monitor, _)| {
-                *connector == driven.drive.connector && monitor.identity == driven.identity
-            });
+            let is_unread = unread.contains(&driven.drive.connector);
+            driven.unplugged = !is_unread
+                && !there.any(|(connector, monitor, _)| {
+                    *connector == driven.drive.connector && monitor.identity == driven.identity
+                });
             has_left |= driven.unplugged;
         }
         if has_left {
@@ -552,9 +556,7 @@ impl<K: Kernel + 'static> Backend for Display<K> {
 
     fn monitors(&mut self) -> Vec<yuna_output::Monitor> {
         let mut card = self.card.borrow_mut();
-        let Ok(plugged) = card.plugged(!card.is_probed) else {
-            return Vec::new();
-        };
+        let (plugged, _) = card.plugged(!card.is_probed);
         card.is_probed = true;
         plugged.into_iter().map(|(_, monitor, _)| monitor).collect()
     }

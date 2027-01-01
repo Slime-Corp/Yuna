@@ -12,6 +12,8 @@
 use yuna_output::{Changed, Mode, Monitor, Wanted};
 use yuna_types::{OutputId, Point, Rect, Scale};
 
+use crate::clock::Deadline;
+use crate::drawing::recovery::{AGAIN_AFTER, MOST_TRIES};
 use crate::output::{OutputMode, OutputState};
 use crate::rest::DrawCause;
 use crate::state::State;
@@ -120,12 +122,28 @@ impl State {
                 self.drop_output(index);
             }
         }
+        let is_any_there = !plugged.is_empty();
         if self.outputs.has_one_left(plugged) {
             self.speed_up_the_slowed();
         }
         self.place_monitors();
         if changed == Changed::Anew {
             self.try_the_failing_anew();
+            self.outputs.looks = 0;
+        }
+        if is_any_there && self.outputs.is_empty() && self.outputs.looks < MOST_TRIES {
+            tracing::warn!("no monitor is lit: they are asked again");
+            self.outputs.looks += 1;
+            let at = self.clock.now().saturating_add(AGAIN_AFTER);
+            self.clock.arm(Deadline::Again, at);
+        }
+    }
+
+    /// [`Deadline::Again`]: looks at the monitors again if each was refused as it was opened. Nothing else would: no output
+    /// is left whose frame would be tried.
+    pub(crate) fn look_for_a_monitor(&mut self) {
+        if self.outputs.is_empty() && self.outputs.looks > 0 {
+            self.follow_monitors(Changed::Refused);
         }
     }
 
@@ -251,7 +269,7 @@ impl State {
                 beyond_help.push(id);
             }
             // Its next frame may light it all the same.
-            if !self.is_failing(index) {
+            if !self.is_tried(index) {
                 self.draw_again_later(index);
             }
         }
@@ -287,7 +305,8 @@ impl State {
     /// Has each output that is dark, or whose frames failed, drawn now: what was refused before may be taken.
     fn try_the_failing_anew(&mut self) {
         for index in 0..self.outputs.len() {
-            if self.outputs[index].screen.is_dark() || self.is_failing(index) {
+            if self.outputs[index].screen.is_dark() || self.has_failed(index) {
+                self.outputs[index].tries.lost = 0;
                 self.screen_is_back(index);
             }
         }
