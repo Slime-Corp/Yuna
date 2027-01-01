@@ -37,6 +37,36 @@ fn an_output_changing_mode_moves_the_outputs_on_its_right_by_as_much() {
     assert_eq!(m.layout.output_rect(left).unwrap().x, -1920.0);
 }
 
+/// An output put elsewhere takes its windows with it, each where it was on the output, and moves no
+/// other; on a grid of its own it lands on a whole pixel; out of range, it stays.
+#[test]
+fn an_output_put_elsewhere_takes_its_windows_along_and_moves_no_other() {
+    let mut m = three_outputs();
+    m.ok(|l| l.focus_output(OWNER, SIDE));
+    m.open(1);
+    let (before, awaited) = (m.placement(1).rect, m.layout.awaits_commit(w(1)));
+    let at = |x, y| Point { x, y };
+    m.ok(|l| l.move_output(SIDE, at(-1920.0, 300.0)));
+    let after = m.placement(1).rect;
+    assert_eq!((after.x, after.y), (before.x - 3840.0, before.y + 300.0));
+    assert_eq!((after.w, after.h), (before.w, before.h));
+    assert_eq!(m.layout.output_rect(MAIN).unwrap().x, 0.0);
+    assert_eq!(m.layout.output_rect(THIRD).unwrap().x, 3840.0);
+    assert_eq!(m.layout.awaits_commit(w(1)), awaited);
+
+    m.ok(|l| l.configure_output(SIDE, 1920, 1080, scale(1.5)));
+    m.ok(|l| l.move_output(SIDE, at(-1919.5, 0.0)));
+    let x = m.layout.output_rect(SIDE).unwrap().x;
+    assert!((x * 1.5 - (x * 1.5).round()).abs() < 1e-9, "{x}");
+
+    let kept = m.layout.output_rect(SIDE).unwrap();
+    let refused = m.layout.move_output(SIDE, at(f64::INFINITY, 0.0));
+    assert_eq!(refused, Err(LayoutError::InvalidValue));
+    let unknown = m.layout.move_output(OutputId(9), at(0.0, 0.0));
+    assert_eq!(unknown, Err(LayoutError::UnknownOutput(OutputId(9))));
+    assert_eq!(m.layout.output_rect(SIDE).unwrap(), kept);
+}
+
 /// Removing an output left of the seat's active output keeps that output active; removing one on
 /// its right does too. Yuna's own rule, written on `Layout::remove_output`: its workspaces move to
 /// the seat's active output. No local copy of niri's source exists to check it against, and no niri
