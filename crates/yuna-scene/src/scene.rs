@@ -151,7 +151,8 @@ impl Scene {
         self.buffers.uses(buffer)
     }
 
-    /// The distinct colour descriptions the nodes use, each held once in the scene's table.
+    /// The distinct pairs of a colour description and a video's coding that the nodes use, each held once
+    /// in the scene's table.
     pub fn descriptions_in_use(&self) -> usize {
         self.descriptions.len()
     }
