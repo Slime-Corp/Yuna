@@ -1050,6 +1050,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "yuna-kms"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "yuna-layout"
 version = "0.1.0"
 dependencies = [

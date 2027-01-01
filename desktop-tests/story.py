@@ -53,6 +53,23 @@ def wait_for_line(unit: str, text: str) -> None:
 
 
 def story() -> None:
+    with subtest("Yuna's own calls read the played screens, and light one"):
+        machine.wait_for_unit("played-screens.service", timeout=SOON)
+        # The machine's only card. greetd shows its login on the console, which takes no display: nobody holds it yet.
+        device = run("ls /dev/dri/card*").strip()
+        described = run(f"timeout 20 describe {device} --light").splitlines()
+        for line in described:
+            machine.log(line)
+        assert described[0] == "driver vkms", described
+        connectors = [line for line in described if line.startswith("connector ")]
+        assert len([line for line in connectors if " Connected:" in line and " CRTC_ID=" in line]) == 2, connectors
+        planes = [line for line in described if line.startswith("plane ")]
+        kinds = sorted(word for line in planes for word in line.split() if word.startswith("type="))
+        assert kinds == ["type=Cursor", "type=Cursor", "type=Primary", "type=Primary"], planes
+        assert all(" IN_FORMATS=" in line and " rotation=rotate-0 " in line for line in planes), planes
+        assert any(line.startswith("  mode 1024x768 ") for line in described), described
+        assert described[-1].startswith("lit Virtual-"), described
+
     with subtest("a user logs in through greetd, by the keyboard, and the compositor takes the screens"):
         machine.wait_for_unit("greetd.service", timeout=SOON)
         machine.wait_for_file("/run/played-input", timeout=SOON)

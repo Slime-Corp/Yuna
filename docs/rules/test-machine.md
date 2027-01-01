@@ -17,6 +17,8 @@ The kernel is read at 7.4, Weston at 16.0.0; what is said to be seen ran in the 
   they came and is alone left by a machine that no longer answers.
 - **Every wait and every command has a bound of seconds, and the whole story five minutes**: the framework's own are a quarter of an hour, or none,
   on a machine of CI's that others wait for.
+- **Yuna's own calls to the display run in it first, before any login**: the crate `yuna-kms` alone is built for it, so that a change elsewhere
+  starts no machine ([rules](the-kernels-display.md)).
 - **Until Yuna runs in it, a compositor of nixpkgs proves the machine**: Weston, whose Vulkan renderer takes the first driver it is
   given, and draws in buffers of the display's device, as Yuna will. wlroots, sway's base, takes the display device's own driver unless told to draw in
   software: that was not tried.

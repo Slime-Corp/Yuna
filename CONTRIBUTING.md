@@ -32,6 +32,8 @@ The shell gives:
 - `YUNA_LIBWAYLAND`, the folder of nixpkgs' libwayland, which judges Yuna's own messages in `references/wayland`, with
   `YUNA_LIBWAYLAND_INCLUDE`, its headers, and `YUNA_WAYLAND_SCANNER`, the program that writes C's code of a protocol;
 - `YUNA_LIBXCURSOR`, the folder of nixpkgs' libXcursor, which judges Yuna's reading of the cursor themes in `references/cursor`;
+- `YUNA_LINUX_HEADERS`, the folder of the kernel's `drm.h`, `YUNA_LIBDRM_HEADERS`, libdrm's copy of it, and `YUNA_LIBDRM`, nixpkgs'
+  libdrm: they judge Yuna's calls to the display in `references/kms`;
 - `YUNA_WAYLAND_XML` and `YUNA_WAYLAND_PROTOCOLS`, the folders of the protocols' official descriptions, from which
   `yuna-wayland-generator` writes Yuna's code of them;
 - `YUNA_DEV_SHELL`, which `scripts/check.sh` requires;
@@ -388,7 +390,8 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    ([the rule](docs/rules/outputs.md)): `YUNA_PLAYED_SCREENS=1 cargo test -p yuna --test headless <words>` runs some of them so;
 7. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
    gives Yuna's messages and libwayland the same bytes, `references/loop` gives Yuna's event loop and calloop the same
-   scripts, `references/cursor` gives Yuna and libXcursor the same cursor themes ([the rule](docs/rules/independence.md));
+   scripts, `references/cursor` gives Yuna and libXcursor the same cursor themes, `references/kms` compares Yuna's calls
+   to the display with the kernel's headers ([the rule](docs/rules/independence.md));
 8. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 9. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
@@ -426,7 +429,7 @@ building in `target/test-check`.
 Every cargo command of the check passes `--locked`: `Cargo.lock` changes only on purpose.
 `fuzz/Cargo.lock` and those of `references/` follow it: once Yuna's dependencies change,
 `cp Cargo.lock fuzz/ && cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null`
-updates the first, and the same with `references/cursor`, `references/loop` and `references/wayland` the others.
+updates the first, and the same with `references/cursor`, `references/kms`, `references/loop` and `references/wayland` the others.
 
 A new crate goes in `crates/` and its `Cargo.toml` holds the two lines `[lints]` and `workspace = true`, so
 that the workspace's lints (the `// SAFETY:` comment, documentation) reach it; the check refuses it
