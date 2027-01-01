@@ -903,10 +903,10 @@ impl State {
     }
 
     /// Removes the output at `index`, its seat's last one included. Its windows' surfaces leave
-    /// it now, and enter their new output at the arrangement. The feedback it holds is
-    /// discarded, its deadlines disarmed, the captures waiting on it failed and its capture
-    /// sessions stopped. Its global is disabled at once and destroyed
-    /// [`RETIRED_GLOBAL_LIFETIME`] later.
+    /// it now, as do the popups that show there from beside, and enter their new output at the
+    /// arrangement. The feedback it holds is discarded, its deadlines disarmed, the captures
+    /// waiting on it failed and its capture sessions stopped. Its global is disabled at once and
+    /// destroyed [`RETIRED_GLOBAL_LIFETIME`] later.
     pub(crate) fn drop_output(&mut self, index: usize) {
         let id = self.outputs[index].id;
         if let Err(error) = self.layout.remove_output(id) {
@@ -953,6 +953,8 @@ impl State {
         }
         self.display_handle
             .disable_global::<State>(removed.global.clone());
+        // Once no popup can come to it any more, and while it is known which surfaces are on it.
+        self.popups_leave_removed(id);
         self.output_objects.output_removed(id);
         self.retired_globals
             .push((self.clock.now(), id, removed.global));

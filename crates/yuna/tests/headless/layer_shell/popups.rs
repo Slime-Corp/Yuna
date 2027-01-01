@@ -308,6 +308,46 @@ fn a_bars_menu_past_the_edge_takes_the_pointer_on_the_output_beside() {
     assert_eq!(pixel_at(&mut compositor, beside, 10, 100), empty);
 }
 
+/// The output beside goes: the menu of a bar that shows there leaves it, and comes to it no more as the bar's menus are
+/// placed again, though a part of it that reached further went just before.
+#[test]
+fn a_bars_menu_leaves_the_output_beside_that_is_removed() {
+    let (mut compositor, _) = agents_output(full_hd());
+    let beside = compositor.add_output(full_hd()).expect("the output fits");
+    let mut shell = LayerClient::connect(&mut compositor);
+    let bar = (Layer::Top, TOP_LEFT, (1920, 40));
+    let bar = show_layer(&mut compositor, &mut shell, bar, NO_KEYBOARD, GREEN);
+    let menu = shell.make_menu((1880, 0, 40, 40), ConstraintAdjustment::empty());
+    let layer_surface = &shell.state.surfaces[bar].layer_surface;
+    layer_surface.get_popup(&menu.popup);
+    let handle = shell.queue.handle();
+    let globals = shell.state.compositor.as_ref().expect("wl_compositor");
+    let part = globals.create_surface(&handle, ());
+    let subcompositor = shell.state.subcompositor.as_ref();
+    let subcompositor = subcompositor.expect("wl_subcompositor");
+    let role = subcompositor.get_subsurface(&part, &menu.surface, &handle, ());
+    role.set_position(90, 0);
+    part.attach(Some(&shell.buffer(50, 50, YELLOW)), 0, 0);
+    part.damage_buffer(0, 0, 50, 50);
+    part.commit();
+    menu.surface.commit();
+    shell.show_asked(&mut compositor, &menu);
+    let on = |shell: &LayerClient| shell.state.entered - shell.state.left;
+    assert_eq!(
+        on(&shell),
+        5,
+        "the bar on one, the menu and its part on two"
+    );
+
+    role.destroy();
+    shell.roundtrip(&mut compositor);
+    compositor.remove_output(beside).expect("the output goes");
+    shell.roundtrip(&mut compositor);
+    settle(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    assert_eq!(on(&shell), 2, "the bar and its menu on the first alone");
+}
+
 /// A menu that its program closes, with the keyboard, gives it back to the window that had it.
 #[test]
 fn a_bars_menu_closed_by_its_program_gives_the_keyboard_back() {

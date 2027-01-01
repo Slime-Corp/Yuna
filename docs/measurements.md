@@ -42,6 +42,27 @@ under two menus and a submenu; `scaled` has no menu, and shows what the other wo
 | `scaled` | instructions | 107,252 | 97,359 | -9.2 % |
 | `scaled` | allocations | 20 | 19 | -5.0 % |
 
+## M2.13 — The windows' record, and the layout read without a search (2027-01-01)
+
+The parity script's CI tier on GitHub's runners, 160 or 240 runs each, between two commits of the milestone's part 6. Yuna's own
+instructions a frame:
+
+| Scenario | Before, `e4f50b5` | The windows' record apart, `1c25b60` | Then the standard hash, `8a0b11e` | Both |
+|---|---:|---:|---:|---:|
+| `scaled` | 94,696 | 90,912 (−4.0 %) | 97,214 (+7.0 %) | +2.7 % |
+| `full` | 146,254 | 140,217 (−4.1 %) | 150,602 (+7.3 %) | +3.0 % |
+| `menus` | 121,124 | 116,572 (−3.8 %) | 133,554 (+14.5 %) | +10.3 % |
+
+The pinned baseline of then, `910898b`, was heavier than all three, so that no check said it, and the baseline that part 6 pinned,
+`18c18d1`, holds it. What the hash is for, and what pays it: [the debt](debt.md#architecture).
+
+Part 7, by `main`'s run at `9662d85` against that baseline: −6.5 to −8.8 % of an operation on 1,000 and 10,000 windows, −0.4 % of a
+frame of `motion`.
+
+**The closing review's costs**, on the owner's desktop, a debug build, other work beside it, the processor's time of Yuna's thread: a client
+that goes with 2,000, 4,000 and 8,000 windows never mapped, 157, 556 and 2,183 ms; an arrangement and its frame with 250, 500 and 1,000
+windows, 2.4, 4.1 and 9.3 ms without a menu, 5.4, 11.7 and 26.9 with one each. Only how they grow counts.
+
 ## M2.24 — Yuna on its own event loop (2026-12-30)
 
 `nix develop .#parity -c cargo run --release -p yuna-bench -- parity run --base 62a08b3 --head 921530e --scenario idle,partial,many,input`,

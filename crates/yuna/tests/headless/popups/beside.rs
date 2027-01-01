@@ -411,3 +411,16 @@ fn a_reactive_popup_hears_nothing_as_its_window_scrolls_out_and_back() {
         assert_eq!(client.popup(p).configures, told, "{direction:?}");
     }
 }
+
+/// The output beside goes: what shows there leaves it, as a window leaves its own, and closes on none.
+#[test]
+fn a_popup_leaves_the_output_beside_that_is_removed() {
+    let mut story = Story::at(240.0);
+    let p = story.popup((1201, 11), (2000, 100), GREEN);
+    assert_eq!(story.client.popup(p).on_outputs, 2);
+    story.command(Command::RemoveOutput(story.beside));
+    assert_eq!(story.client.popup(p).on_outputs, 1, "the output is gone");
+    story.client.destroy_popup_role(p);
+    story.settle();
+    assert_eq!(story.client.popup(p).on_outputs, 0, "the popup is closed");
+}
