@@ -1,0 +1,298 @@
+//! What a card can drive at once, and what a monitor's pictures go through.
+//!
+//! A card has fewer CRTCs than connectors, each able to drive some of them, and two modes that it takes one at a time may
+//! ask too much together. So all that is wanted is tested in one request; when the kernel refuses it, less is tried: every
+//! monitor at the same size, near 60 Hz; then the same without the last one; and so on down to one.
+
+use yuna_output::{Identity, Mode, Refused, Wanted};
+use yuna_types::OutputId;
+
+use super::state::{Drive, Scope, Way};
+use super::{Driven, Held, refused};
+use crate::kernel::{Commit, ConnectorId, FramebufferId, Kernel};
+use crate::uapi::ModeInfo;
+
+/// The rate that every monitor and every cable takes, in hertz.
+const SAFE_RATE: f64 = 60.0;
+
+/// A monitor wanted, found.
+struct Found {
+    connector: ConnectorId,
+    wanted: Wanted,
+    mode: ModeInfo,
+    /// The same size at the rate nearest to [`SAFE_RATE`].
+    safe: (Mode, ModeInfo),
+    /// A picture of that size.
+    picture: FramebufferId,
+}
+
+impl<K: Kernel> Held<K> {
+    /// [`yuna_output::Backend::fitting`].
+    pub(super) fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
+        let mut found = Vec::new();
+        for wanted in wanted {
+            match self.find_with_picture(&wanted) {
+                Ok(one) => found.push(one),
+                Err(why) => tracing::warn!(wanted.monitor, %why, "a monitor is left dark"),
+            }
+        }
+        let pictures: Vec<FramebufferId> = found.iter().map(|one| one.picture).collect();
+        let fits = self.most_that_fits(found);
+        for picture in pictures {
+            self.forget(picture);
+        }
+        fits
+    }
+
+    fn most_that_fits(&mut self, mut found: Vec<Found>) -> Vec<Wanted> {
+        while !found.is_empty() {
+            if self.fits(&found) {
+                return found.into_iter().map(|one| one.wanted).collect();
+            }
+            let safe = found.iter().map(|one| Found {
+                connector: one.connector,
+                wanted: Wanted {
+                    monitor: one.wanted.monitor.clone(),
+                    mode: one.safe.0,
+                },
+                mode: one.safe.1,
+                ..*one
+            });
+            let safe: Vec<Found> = safe.collect();
+            if self.fits(&safe) {
+                tracing::warn!("not every rate fits at once: the monitors run near 60 Hz");
+                return safe.into_iter().map(|one| one.wanted).collect();
+            }
+            if let Some(last) = found.pop() {
+                let monitor = last.wanted.monitor;
+                tracing::warn!(monitor, "a monitor too many for the card: it stays dark");
+            }
+        }
+        Vec::new()
+    }
+
+    /// Whether `found` can be driven beside what is already; if so, what each is to go through is kept for its opening.
+    fn fits(&mut self, found: &[Found]) -> bool {
+        let connectors: Vec<ConnectorId> = found.iter().map(|one| one.connector).collect();
+        let Some(ways) = self.ways(&connectors) else {
+            return false;
+        };
+        let more = found.iter().zip(&ways).map(|(one, way)| Drive {
+            connector: one.connector,
+            crtc: way.crtc,
+            plane: way.plane,
+            mode: one.mode,
+            picture: one.picture,
+        });
+        let mut drives = self.drives();
+        drives.extend(more);
+        let test = Commit::Test { may_go_dark: true };
+        match self.change(Scope::All, &drives, test) {
+            Ok(()) => {
+                self.planned = connectors.into_iter().zip(ways).collect();
+                true
+            }
+            Err(why) => {
+                tracing::debug!(monitors = drives.len(), %why, "the kernel refuses this many");
+                false
+            }
+        }
+    }
+
+    fn find_with_picture(&mut self, wanted: &Wanted) -> Result<Found, Refused> {
+        let (connector, monitor, modes) = self.find(&wanted.monitor)?;
+        let all = || monitor.modes.iter().copied().zip(modes.iter().copied());
+        let mode = all().find(|(mode, _)| *mode == wanted.mode);
+        let (mode, info) = mode.ok_or_else(no_such_mode)?;
+        let same_size = all()
+            .filter(|(it, _)| (it.width(), it.height()) == (mode.width(), mode.height()))
+            .min_by(|(a, _), (b, _)| {
+                let far = |mode: &Mode| (mode.rate() - SAFE_RATE).abs();
+                far(a).total_cmp(&far(b))
+            });
+        Ok(Found {
+            connector,
+            wanted: wanted.clone(),
+            mode: info,
+            safe: same_size.unwrap_or((mode, info)),
+            picture: self.picture(&info)?,
+        })
+    }
+
+    /// Finds the monitor named `name`, its modes with the kernel's own.
+    fn find(&self, name: &str) -> Result<super::Plugged, Refused> {
+        let mut plugged = self.plugged(false).into_iter();
+        let found = plugged.find(|(_, monitor, _)| monitor.identity.name == name);
+        found.ok_or_else(|| Refused(format!("there is no monitor {name}")))
+    }
+
+    /// A free CRTC and its primary plane for each of `connectors`, all at once; none when there are not enough.
+    fn ways(&self, connectors: &[ConnectorId]) -> Option<Vec<Way>> {
+        let reach: Option<Vec<Vec<Way>>> = connectors.iter().map(|it| self.ways_of(*it)).collect();
+        let mut taken: Vec<Way> = Vec::new();
+        choose(&reach?, &mut taken).then_some(taken)
+    }
+
+    /// Every free CRTC that can drive `connector`, with each primary plane that it can show.
+    fn ways_of(&self, connector: ConnectorId) -> Option<Vec<Way>> {
+        let encoders = self.kernel.connector(connector, false).ok()?.encoders;
+        let reach = encoders
+            .iter()
+            .filter_map(|id| self.kernel.encoder(*id).ok());
+        let reach = reach.fold(0, |all, crtcs| all | crtcs.0);
+        let reach = crate::kernel::Crtcs(reach);
+        let crtcs = self.known.crtcs.iter().enumerate();
+        let ways = crtcs
+            .filter(|(at, _)| reach.has(*at))
+            .flat_map(|(at, crtc)| {
+                let planes = self.known.primaries.iter();
+                let planes = planes.filter(move |(_, crtcs)| crtcs.has(at));
+                planes.map(|(plane, _)| Way {
+                    crtc: *crtc,
+                    plane: *plane,
+                })
+            })
+            .filter(|way| {
+                let mut driven = self.driven.values().map(|driven| driven.drive);
+                driven.all(|drive| drive.crtc != way.crtc && drive.plane != way.plane)
+            });
+        Some(ways.collect())
+    }
+
+    /// Opens output `id` on the monitor wanted: it is lit, black.
+    pub(super) fn open(&mut self, id: OutputId, wanted: &Wanted) -> Result<Identity, Refused> {
+        let (connector, monitor, modes) = self.find(&wanted.monitor)?;
+        let at = monitor.modes.iter().position(|mode| *mode == wanted.mode);
+        let mode = modes[at.ok_or_else(no_such_mode)?];
+        let planned = self
+            .planned
+            .iter()
+            .position(|(theirs, _)| *theirs == connector);
+        let planned = planned.map(|at| self.planned.swap_remove(at).1);
+        let way = match planned.filter(|way| self.is_free(*way)) {
+            Some(way) => way,
+            None => *self
+                .ways(&[connector])
+                .and_then(|ways| ways.first().copied())
+                .as_ref()
+                .ok_or_else(|| Refused("the card drives no more monitors at once".to_owned()))?,
+        };
+        let drive = Drive {
+            connector,
+            crtc: way.crtc,
+            plane: way.plane,
+            mode,
+            picture: self.picture(&mode)?,
+        };
+        let driven = Driven {
+            drive,
+            lit: false,
+            restarted: false,
+            flips: Vec::new(),
+            unplugged: false,
+            back: false,
+        };
+        self.driven.insert(id, driven);
+        if let Err(why) = self.light(id) {
+            self.driven.remove(&id);
+            self.forget(drive.picture);
+            return Err(refused("the kernel does not light it")(why));
+        }
+        Ok(monitor.identity)
+    }
+
+    fn is_free(&self, way: Way) -> bool {
+        let mut driven = self.driven.values().map(|driven| driven.drive);
+        driven.all(|drive| drive.crtc != way.crtc && drive.plane != way.plane)
+    }
+
+    /// Whether output `id`'s monitor can be driven at `mode` beside the others.
+    pub(super) fn test(&mut self, id: OutputId, name: &str, mode: Mode) -> Result<(), Refused> {
+        let mode = self.kernels(name, mode)?;
+        let Some(driven) = self.driven.get(&id) else {
+            return Err(Refused("its monitor is not driven".to_owned()));
+        };
+        let old = driven.drive;
+        let picture = self.picture(&mode)?;
+        let asked = Drive {
+            mode,
+            picture,
+            ..old
+        };
+        let mut drives = self.drives();
+        for drive in &mut drives {
+            if drive.connector == old.connector {
+                *drive = asked;
+            }
+        }
+        let test = Commit::Test { may_go_dark: true };
+        let done = self.change(Scope::All, &drives, test);
+        self.forget(picture);
+        done.map_err(refused("the kernel refuses the mode"))
+    }
+
+    /// Drives output `id`'s monitor at `mode`. One refused stays what it is to be driven at, and is tried again with each
+    /// frame.
+    pub(super) fn set_mode(&mut self, id: OutputId, name: &str, mode: Mode) -> Result<(), Refused> {
+        let mode = self.kernels(name, mode)?;
+        let picture = self.picture(&mode)?;
+        let Some(driven) = self.driven.get_mut(&id) else {
+            self.forget(picture);
+            return Ok(());
+        };
+        let before = std::mem::replace(&mut driven.drive.picture, picture);
+        driven.drive.mode = mode;
+        let done = self.light(id);
+        // Shown no more, or kept by the plane that shows it still.
+        self.forget(before);
+        done.map_err(refused("the kernel refuses the mode"))
+    }
+
+    /// The kernel's own of `mode`, of the monitor named `name`.
+    fn kernels(&self, name: &str, mode: Mode) -> Result<ModeInfo, Refused> {
+        let (_, monitor, modes) = self.find(name)?;
+        let at = monitor.modes.iter().position(|it| *it == mode);
+        Ok(modes[at.ok_or_else(no_such_mode)?])
+    }
+
+    /// Drives output `id`'s monitor no more: it goes dark.
+    pub(super) fn close(&mut self, id: OutputId) {
+        let Some(driven) = self.driven.remove(&id) else {
+            return;
+        };
+        if self.ours {
+            let done = self.change(Scope::One(driven.drive.way()), &[], Commit::Settle);
+            if let Err(why) = self.note(done) {
+                tracing::warn!(output = id.0, %why, "a monitor is not turned off");
+                // What is left of it goes with the next commit, which sets everything.
+                self.ours = false;
+            }
+        }
+        self.forget(driven.drive.picture);
+    }
+}
+
+fn no_such_mode() -> Refused {
+    Refused("the monitor has no such mode".to_owned())
+}
+
+/// Picks one of each of `reach`, no CRTC nor plane twice, after those of `taken`. Says whether it could.
+fn choose(reach: &[Vec<Way>], taken: &mut Vec<Way>) -> bool {
+    let Some(ways) = reach.get(taken.len()) else {
+        return true;
+    };
+    for way in ways {
+        if taken
+            .iter()
+            .any(|it| it.crtc == way.crtc || it.plane == way.plane)
+        {
+            continue;
+        }
+        taken.push(*way);
+        if choose(reach, taken) {
+            return true;
+        }
+        taken.pop();
+    }
+    false
+}

@@ -333,6 +333,10 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   screen's (`Presented::AsAimed`): on a monitor late by more than one refresh, that would come before the frame's. No virtual
   output is late. Paid with the first real screen (Stage 2b).
 
+- Lighting a monitor, changing its mode or turning it off stops Yuna's loop until the kernel is done, a second or more
+  (`yuna-kms`, `Commit::Settle`): every other output waits meanwhile. No program runs on it yet. Paid with the display's own
+  thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
+
 ## The rest auditor
 
 - The rest auditor's command is the start option `--rest-audit` until Hollow's interface,

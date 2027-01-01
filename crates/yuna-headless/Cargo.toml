@@ -11,5 +11,9 @@ publish.workspace = true
 yuna-output = { path = "../yuna-output" }
 yuna-types = { path = "../yuna-types" }
 
+[dev-dependencies]
+# The contract's tests run on the monitors' backend too.
+yuna-kms = { path = "../yuna-kms" }
+
 [lints]
 workspace = true

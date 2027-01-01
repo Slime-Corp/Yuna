@@ -241,6 +241,9 @@ pub enum Commit {
         /// needs it is refused by `EINVAL`.
         may_go_dark: bool,
     },
+    /// Show it, the screens going dark for it if it asks so, and return once they do: a second and more, most often.
+    /// Older commits are waited for first, never `EBUSY`. A played kernel, whose time it cannot move, returns at once.
+    Settle,
 }
 
 /// What the kernel tells of a display.
@@ -268,6 +271,12 @@ pub enum Event {
 pub trait Kernel {
     /// The file to watch: readable when [`Kernel::events`] has some. None for one that is played.
     fn file(&self) -> Option<BorrowedFd<'_>>;
+
+    /// When it will have events, on the monotonic clock: what a played one foresees. None from a real one, whose file
+    /// says it once they are there.
+    fn next_event(&self) -> Option<Duration> {
+        None
+    }
 
     /// The driver's name: `amdgpu`.
     fn driver(&self) -> Result<String>;

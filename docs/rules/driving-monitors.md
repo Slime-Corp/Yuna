@@ -1,0 +1,43 @@
+# How Yuna drives the monitors
+
+Concerns: `crates/yuna-kms/src/display.rs`, `crates/yuna-kms/src/display`, `crates/yuna-kms/src/played.rs`, `crates/yuna-kms/tests/display.rs`
+
+`Display`, in `yuna-kms`, is the [backend](outputs.md) of the monitors plugged in, on [the kernel's calls](the-kernels-display.md). A monitor that is
+driven has to itself a *CRTC*, the part of the card that gives it its pictures, and that CRTC's primary *plane*, which reads them from memory.
+
+- **The first commit sets every property of every object, and so does the first after another program had the display**: a screen that it turned, its
+  colours or its cursor would stay. Yuna's own properties get their value, those that change a picture the one that changes nothing, and the others, the
+  driver's or the user's, are left alone. Refused: setting only what Yuna uses. Checked by `what_another_program_left_is_gone_at_the_first_commit`.
+- **Past that, a change touches the objects of its own monitor alone**, so that another's game goes on.
+- **A change that darkens a monitor is waited for**: lighting one, its mode, turning it off. Refused: letting it run aside, since every frame given
+  meanwhile is refused as busy, and nothing says whether the monitor was lit. Debt until [M2.36](../plan/m2.36-frames-on-a-real-screen.md) gives the display its own thread: the
+  loop stands still for it, a second or more.
+- **What is wanted of all the monitors is tested in one request**, beside what is driven already: a card may take two modes and not both. Refused,
+  less is tried: each monitor at the same size near 60 Hz, then the same without the last one, down to one. What is driven already stays as it is. Checked by
+  `a_set_that_does_not_fit_goes_down_the_ladder`.
+- **A CRTC is found for all the monitors together**: not every one can drive every connector, and the first come would take the only one that another can use. Checked by
+  `each_monitor_has_a_crtc_that_can_drive_it`.
+- **A monitor that left is looked for before the whole state is set**: the kernel may refuse all of it for a connector that is gone. Checked by
+  `a_monitor_gone_while_the_display_was_another_s` and `a_monitor_unplugged_while_another_changes_mode`.
+- **The kernel shows a frame at the next refresh, whichever it was drawn for**: one drawn for a later refresh is not given yet, and the screen says busy.
+  Checked by `a_frame_given_early_waits_for_its_refresh`.
+- **When a monitor refreshes is learnt from the flips that the kernel tells**, not from its mode alone, whose rate is known to the thousandth of a hertz. A
+  flip is asked for when the core wants it, and else once a second while frames are shown; at rest, none. Refused: an event for each frame, a wake
+  that nobody uses. Checked by `refreshes_nobody_asks_of_are_foreseen_still` and `at_rest_nothing_is_to_come`.
+- **A flip that does not come within a second is a frame that failed**, and its rule [follows](frames-that-fail.md). The kernel itself waits ten seconds, and
+  says busy until then. Checked by `a_flip_that_never_comes`.
+- **A frame refused has the monitor's whole state set again by the next one**: the kernel's may not be what Yuna thinks. Checked by
+  `a_frame_refused_then_taken`.
+- **`EACCES` is no refusal: another program has the display.** Nothing is asked of it until the session says that it is back. Checked by
+  `a_display_taken_back_then_given_again`.
+- **A link that fails is made again when the kernel tells of a change**: it turns the monitor dark and leaves it so. Checked by `a_link_that_failed_is_made_again`.
+- **What is made is let go of**: a buffer's handle once its framebuffer exists, a mode's blob once it is committed, a framebuffer once its monitor shows
+  another. Checked by `a_display_leaves_nothing_behind`.
+- **The played kernel refuses what a real one does**, as read in the kernel's code, and the strictest driver's way where they differ. The same steps run on it and, in
+  [the test machine](test-machine.md), on the real one (`crates/yuna-kms/tests/calls/steps.rs`): a played kernel that is kinder proves nothing. No shipped program runs on it.
+- **Not driven**: an interlaced mode, a rate that varies, a headset, which says that it is no desktop's.
+
+## Not built yet
+
+- **The pictures**: each monitor shows one black buffer until the real ones come, with the monitors plugged in and out as it runs, and the same tests on the
+  test machine's kernel. They come with M2.31, under way: [its file](../plan/m2.31-the-kernels-display.md) says in what order. Until then no program of Yuna's runs on `Display`.

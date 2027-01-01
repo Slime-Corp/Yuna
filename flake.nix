@@ -323,7 +323,7 @@
       });
 
       # What the test machine runs of the display's calls (crates/yuna-kms/examples/describe.rs), built from that
-      # crate alone: a change elsewhere builds nothing again.
+      # crate and those it needs alone: a change elsewhere builds nothing again.
       describe = yuna.overrideAttrs (old: {
         pname = "yuna-describe";
         src = pkgs.lib.fileset.toSource {
@@ -332,6 +332,8 @@
             ./Cargo.toml
             ./Cargo.lock
             ./crates/yuna-kms
+            ./crates/yuna-output
+            ./crates/yuna-types
           ];
         };
         cargoBuildFlags = [

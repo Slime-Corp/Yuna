@@ -9,6 +9,9 @@ publish.workspace = true
 
 [dependencies]
 rustix = { workspace = true, features = ["fs"] }
+tracing.workspace = true
+yuna-output = { path = "../yuna-output" }
+yuna-types = { path = "../yuna-types" }
 
 [dev-dependencies]
 proptest.workspace = true

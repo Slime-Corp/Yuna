@@ -1,30 +1,80 @@
-//! What `yuna_output`'s contract asks of any screen, held by both backends of this crate; then what the
-//! played one does when it is told to. A backend made later is added to [`backends`].
+//! What `yuna_output`'s contract asks of any screen, held by both backends of this crate and by the monitors' one on a
+//! played kernel; then what this crate's played one does when it is told to. A backend made later is added to
+//! [`benches`].
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use yuna_headless::{PlayedScreens, Player, VirtualScreens};
-use yuna_output::{Backend, Mode, News, NotShown, RefreshAt, Refused, Screen, Show};
+use yuna_kms::Display;
+use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor};
+use yuna_output::{Backend, Mode, News, NotShown, RefreshAt, Refused, Screen, Show, Wanted, later};
 use yuna_types::{FrameId, OutputId};
 
 const ID: OutputId = OutputId(3);
 const START: Duration = Duration::from_secs(100);
 const MS: Duration = Duration::from_millis(1);
 const CREATION: RefreshAt = RefreshAt { seq: 0, at: START };
+/// What a kernel's time may be wrong by: it tells microseconds, the rest cut off, and the rate that it says is rounded to
+/// the thousandth of a hertz.
+const ROUNDING: Duration = Duration::from_micros(3);
 
 fn mode(rate: f64) -> Mode {
     Mode::new(1920, 1080, rate).expect("a mode")
 }
 
-/// Every backend, by its name.
-fn backends() -> [(&'static str, Box<dyn Backend>); 2] {
+/// A backend to hold to the contract.
+struct Bench {
+    name: &'static str,
+    backend: Box<dyn Backend>,
+    /// The time, for a backend that reads it.
+    clock: Rc<Cell<Duration>>,
+}
+
+/// Every backend.
+fn benches() -> [Bench; 3] {
+    let clock = Rc::new(Cell::new(START));
+    let time = Rc::clone(&clock);
+    let monitor = PlayedMonitor::new(1920, 1080, &[60, 240]);
+    let (kernel, _) = PlayedKernel::new(1, vec![Some(monitor)], move || time.get());
+    let display = Display::on(kernel, Box::new(PlayedBuffers)).expect("a sound card");
+    let bench = |name, backend| Bench {
+        name,
+        backend,
+        clock: Rc::clone(&clock),
+    };
     [
-        ("virtual", Box::new(VirtualScreens)),
-        ("played", Box::new(PlayedScreens::new().0)),
+        bench("virtual", Box::new(VirtualScreens)),
+        bench("played", Box::new(PlayedScreens::new().0)),
+        bench("monitor", Box::new(display)),
     ]
+}
+
+impl Bench {
+    /// The core's side of a screen opened at `asked`, or at the nearest mode of the monitor for a backend that has one;
+    /// none when it has none such.
+    fn open(&mut self, asked: Mode) -> Option<Core> {
+        self.clock.set(START);
+        let screen = match self.backend.monitors().into_iter().next() {
+            None => self.backend.open(ID, asked, START),
+            Some(monitor) => {
+                let near = |mode: &&Mode| (mode.rate() - asked.rate()).abs() < 1.0;
+                let mode = *monitor.modes.iter().find(near)?;
+                let wanted = Wanted {
+                    monitor: monitor.identity.name,
+                    mode,
+                };
+                asked.vrr_min().is_none().then_some(())?;
+                self.backend.open_on(ID, &wanted, START)
+            }
+        };
+        let mut core = Core::new(screen.expect("the screen opens"));
+        core.clock = Rc::clone(&self.clock);
+        Some(core)
+    }
 }
 
 fn opened(backend: &mut dyn Backend, mode: Mode) -> Box<dyn Screen> {
@@ -36,6 +86,7 @@ struct Core {
     screen: Box<dyn Screen>,
     last: RefreshAt,
     frames: Cell<u64>,
+    clock: Rc<Cell<Duration>>,
 }
 
 impl Core {
@@ -44,6 +95,7 @@ impl Core {
             screen,
             last: CREATION,
             frames: Cell::new(0),
+            clock: Rc::default(),
         }
     }
 
@@ -60,24 +112,63 @@ impl Core {
     }
 
     fn show(&mut self, frame: Show) -> Result<RefreshAt, NotShown> {
+        self.clock.set(frame.now);
         let promised = self.screen.show(frame)?;
         assert!(promised.seq > self.last.seq, "refreshes never count back");
         assert!(promised.seq >= frame.aimed.seq && promised.at >= frame.ready);
         self.last = promised;
         Ok(promised)
     }
+
+    /// Has a frame shown, given at `now` and again at each refresh while the screen is busy, as it may be for a second.
+    fn give(&mut self, now: Duration, tell: bool) -> (Show, RefreshAt) {
+        let mut frame = self.next(now, tell);
+        loop {
+            match self.show(frame) {
+                Ok(promised) => return (frame, promised),
+                Err(NotShown::Busy) if frame.now < now + 1_000 * MS => {
+                    frame.now += self.screen.timing().period();
+                    frame.ready = frame.now;
+                }
+                Err(why) => panic!("a sound screen shows it: {why:?}"),
+            }
+        }
+    }
+
+    fn news(&mut self, now: Duration) -> Option<News> {
+        self.clock.set(now);
+        let news = self.screen.news(now);
+        if let Some(News::Shown { at, .. }) = news {
+            self.last = later(self.last, at);
+        }
+        news
+    }
 }
 
-/// Each screen says what it is, named after its output, and takes back the mode it was opened at.
+/// Each screen says what it is, by a name that is its own, and takes back the mode it was opened at.
 #[test]
 fn a_screen_says_what_it_is() {
-    for (name, mut backend) in backends() {
-        let screen = opened(&mut *backend, mode(60.0));
-        let identity = screen.identity();
-        assert_eq!(identity.name, "HEADLESS-3", "{name}");
-        assert_eq!(identity.serial, "3", "{name}");
-        assert_eq!(screen.test(mode(60.0)), Ok(()), "{name}");
-        assert_eq!(screen.next_news(), None, "{name}: at rest, nothing comes");
+    for mut bench in benches() {
+        let monitors = bench.backend.monitors();
+        let core = bench.open(mode(60.0)).expect("each has this mode");
+        let (identity, name) = (core.screen.identity(), bench.name);
+        let mut driven = mode(60.0);
+        if let [monitor] = &monitors[..] {
+            assert_eq!(
+                (identity.name.as_str(), identity),
+                ("DP-1", &monitor.identity)
+            );
+            driven = monitor.modes[0];
+        } else {
+            assert_eq!(identity.name, "HEADLESS-3", "{name}");
+            assert_eq!(identity.serial, "3", "{name}");
+        }
+        assert_eq!(core.screen.test(driven), Ok(()), "{name}");
+        assert_eq!(
+            core.screen.next_news(),
+            None,
+            "{name}: at rest, nothing comes"
+        );
     }
 }
 
@@ -87,24 +178,35 @@ fn a_screen_says_what_it_is() {
 fn a_promise_is_kept_and_told_once_to_who_asked() {
     let vrr = mode(240.0).with_vrr(48.0).expect("a range");
     for driven in [mode(240.0), mode(59.94), vrr] {
-        for (name, mut backend) in backends() {
-            let mut core = Core::new(opened(&mut *backend, driven));
+        for mut bench in benches() {
+            let name = bench.name;
+            let Some(mut core) = bench.open(driven) else {
+                continue;
+            };
             let mut now = START;
-            for _ in 0..50 {
-                let asked = core.next(now, true);
-                let promised = core.show(asked).expect("a sound screen shows it");
-                assert_eq!(core.screen.next_news(), Some(promised.at), "{name}");
-                let just_before = promised.at - Duration::from_nanos(1);
-                assert_eq!(core.screen.news(just_before), None, "{name}");
-                let shown = News::Shown {
-                    frame: asked.frame,
-                    at: promised,
+            for turn in 0..50 {
+                let (asked, promised) = core.give(now, true);
+                let due = core.screen.next_news().expect("it will tell");
+                assert_eq!(core.news(due - Duration::from_nanos(1)), None, "{name}");
+                let told = core.news(due);
+                let Some(News::Shown { frame, at }) = told else {
+                    panic!("{name}: {told:?} instead of a frame shown");
                 };
-                assert_eq!(core.screen.news(promised.at), Some(shown), "{name}");
-                assert_eq!(core.screen.news(promised.at), None, "{name}");
-                now = promised.at + MS;
-                let unasked = core.next(now, false);
-                now = core.show(unasked).expect("it shows").at;
+                assert_eq!(frame, asked.frame, "{name}");
+                assert!(at.seq >= promised.seq && at.at <= due, "{name}");
+                // Only a monitor just lit may show one later: when its first refresh is, the kernel says by a frame.
+                if name != "monitor" {
+                    assert_eq!((at, due), (promised, promised.at), "{name}");
+                } else if turn > 0 {
+                    assert_eq!(at.seq, promised.seq);
+                    assert!(
+                        at.at.abs_diff(promised.at) <= ROUNDING,
+                        "{at:?} {promised:?}"
+                    );
+                }
+                assert_eq!(core.news(due), None, "{name}");
+                now = due + MS;
+                now = core.give(now, false).1.at;
                 assert_eq!(core.screen.next_news(), None, "{name}: nobody asked");
             }
         }
@@ -114,17 +216,30 @@ fn a_promise_is_kept_and_told_once_to_who_asked() {
 /// A change of rate keeps what was promised, then counts on from it at the new rate.
 #[test]
 fn a_change_of_mode_keeps_what_was_promised() {
-    for (name, mut backend) in backends() {
-        let mut core = Core::new(opened(&mut *backend, mode(60.0)));
-        let asked = core.next(START + MS, true);
-        let promised = core.show(asked).expect("it shows");
-        let now = START + 2 * MS;
-        core.screen.set_mode(mode(240.0), now, core.last);
-        assert_eq!(core.screen.next_news(), Some(promised.at), "{name}");
+    for mut bench in benches() {
+        let name = bench.name;
+        let fast = match bench.backend.monitors().first() {
+            Some(monitor) => monitor.modes[1],
+            None => mode(240.0),
+        };
+        let mut core = bench.open(mode(60.0)).expect("each has this mode");
+        // One that the kernel tells, so that the next is at a time well known.
+        let (_, first) = core.give(START + MS, true);
+        core.news(first.at + 100 * MS).expect("it is told");
+        let now = first.at + 101 * MS;
+        let (asked, promised) = core.give(now, true);
+        core.screen.set_mode(fast, now, core.last);
+        let due = core.screen.next_news().expect("it is told still");
+        assert!(due.abs_diff(promised.at) <= ROUNDING, "{name}");
+        let Some(News::Shown { frame, at }) = core.news(due) else {
+            panic!("{name}: the frame showed");
+        };
+        assert_eq!((frame, at.seq), (asked.frame, promised.seq), "{name}");
         let after = core.next(promised.at, false);
         assert_eq!(after.aimed.seq, promised.seq + 1, "{name}");
-        assert_eq!(after.aimed.at, promised.at + mode(240.0).period(), "{name}");
-        assert_eq!(core.show(after), Ok(after.aimed), "{name}");
+        assert_eq!(after.aimed.at, promised.at + fast.period(), "{name}");
+        let (_, shown) = core.give(promised.at, false);
+        assert!(shown.seq > promised.seq, "{name}");
     }
 }
 

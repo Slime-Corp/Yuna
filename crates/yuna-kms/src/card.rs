@@ -505,6 +505,7 @@ impl Kernel for Card {
         let (way, token, may_go_dark) = match commit {
             Commit::Test { may_go_dark } => (DRM_MODE_ATOMIC_TEST_ONLY, None, may_go_dark),
             Commit::Show { token, may_go_dark } => (DRM_MODE_ATOMIC_NONBLOCK, token, may_go_dark),
+            Commit::Settle => (0, None, true),
         };
         let told = token.map_or(0, |_| DRM_MODE_PAGE_FLIP_EVENT);
         let dark = if may_go_dark {

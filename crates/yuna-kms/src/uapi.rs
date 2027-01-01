@@ -324,6 +324,36 @@ impl ModeInfo {
         bytes
     }
 
+    /// The mode of such bytes; none for bytes of another length.
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Option<ModeInfo> {
+        fn first<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
+            let (field, after) = rest.split_first_chunk()?;
+            *rest = after;
+            Some(*field)
+        }
+        let long = |rest: &mut &[u8]| first(rest).map(u32::from_ne_bytes);
+        let short = |rest: &mut &[u8]| first(rest).map(u16::from_ne_bytes);
+        let mut rest = bytes;
+        let mode = ModeInfo {
+            clock: long(&mut rest)?,
+            hdisplay: short(&mut rest)?,
+            hsync_start: short(&mut rest)?,
+            hsync_end: short(&mut rest)?,
+            htotal: short(&mut rest)?,
+            hskew: short(&mut rest)?,
+            vdisplay: short(&mut rest)?,
+            vsync_start: short(&mut rest)?,
+            vsync_end: short(&mut rest)?,
+            vtotal: short(&mut rest)?,
+            vscan: short(&mut rest)?,
+            vrefresh: long(&mut rest)?,
+            flags: long(&mut rest)?,
+            r#type: long(&mut rest)?,
+            name: first(&mut rest)?,
+        };
+        rest.is_empty().then_some(mode)
+    }
+
     /// How many times a second it refreshes, in millihertz, from its clock: `vrefresh` is rounded to whole
     /// hertz. None for a mode whose numbers give no rate.
     pub fn refresh_millihertz(&self) -> Option<u32> {
@@ -448,5 +478,8 @@ mod tests {
             assert_eq!(field.name, name);
             assert_eq!(bytes[field.offset..][..field.size], value, "{name}");
         }
+        assert_eq!(ModeInfo::from_bytes(&bytes), Some(mode));
+        assert_eq!(ModeInfo::from_bytes(&bytes[1..]), None);
+        assert_eq!(ModeInfo::from_bytes(&[&bytes[..], &[0]].concat()), None);
     }
 }

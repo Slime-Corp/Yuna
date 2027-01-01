@@ -118,7 +118,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-cursor` | the machine's cursor themes: the pictures of a cursor that a program only names, or Yuna's own arrow; a theme is read from files, so from a task (`drawing/named_cursors.rs`); level 2 of the map | rustix |
 | `yuna-output` | what an output promises: a mode, when a frame would show, at a fixed rate or as a VRR panel, when to draw the next, and `Backend` and `Screen`, the one contract between the core and what shows its frames ([rules](rules/outputs.md)) | `yuna-types` |
 | `yuna-headless` | the outputs that no monitor shows: the virtual screens, and the played ones, a monitor that a test commands; level 2 of the map | `yuna-output`, `yuna-types` |
-| `yuna-kms` | the calls to the kernel's displays, DRM and KMS, behind one trait, and who a monitor is, from its EDID; not yet wired ([rules](rules/the-kernels-display.md)); level 2 of the map, with `unsafe` code | rustix |
+| `yuna-kms` | the kernel's displays: the calls to DRM and KMS behind one trait ([rules](rules/the-kernels-display.md)), who a monitor is, from its EDID, and the backend of the monitors, `Display` ([rules](rules/driving-monitors.md)); not yet wired; level 2 of the map, with `unsafe` code | `yuna-output`, `yuna-types`, rustix, tracing |
 | `yuna-input` | the keymaps, on libxkbcommon by a binding of its own, which keys type each character, the keyboards' states and the one chain of the inputs ([rules](rules/keyboards.md)); level 2 of the map | rustix, `yuna-seat`, `yuna-types` |
 | `yuna-wayland` | Yuna's Wayland server types, per-protocol dispatch traits, and the single wayland-rs adaptor ([protocol modules](rules/protocol-modules.md)); beside them, not yet wired, Yuna's own messages: their reading and writing, each client's objects, descriptors and buffers, the types of the core protocol and `xdg-shell`, and the socket where clients come ([rules](rules/waylands-wire.md)), which replace wayland-rs at M2.25; level 2 of the map | `wayland-server`, `wayland-protocols-wlr`, rustix |
 | `yuna-process` | what every program Yuna starts shares, a seat's programs under their init, `yuna-init`, its second executable ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)), what Yuna reads of a process in `/proc`, its limit of open files, the bounded reap of a process it killed, the signal handlers' pipes, the variables everything Yuna starts keeps, and random bytes ([ADR-0175](adr/0175-yuna-process-and-its-second-executable-yuna-init.md)); level 2 of the map, with `unsafe` code | rustix, tracing |
@@ -1432,7 +1432,8 @@ and each test file's documentation says what the file covers.
   theme's cursor is found. `references/cursor/` gives `yuna-cursor` and libXcursor the same random files and folders, and by hand the
   machine's own themes. In the captures: `tests/headless/named_cursors.rs`, with a theme made for the tests.
 - **The kernel's displays**: `references/kms/` compares each structure and number of `yuna-kms` with the kernel's headers and libdrm's, and gives
-  the same EDIDs to `yuna-kms` and to libdisplay-info; `crates/yuna-kms/tests/edid/` reads made, damaged and random ones. The
+  the same EDIDs to `yuna-kms` and to libdisplay-info; `crates/yuna-kms/tests/edid/` reads made, damaged and random ones;
+  `crates/yuna-kms/tests/display.rs` drives monitors on a played kernel, and what goes wrong with them. The
   test machine runs the crate's example `describe` on the screens that its kernel plays.
 - **Wayland's messages**: `crates/yuna-wayland/tests/`: `wire/`, one test per behaviour, libwayland's own cases among them;
   `exhausted.rs`, a program of its own, whose limit of open files it changes; `listening.rs`, the socket. `references/wayland/`
@@ -1461,7 +1462,7 @@ and each test file's documentation says what the file covers.
   the scene fed and checked at every frame
   ([above](#the-scene-fed-and-checked)); WLCS's compositor does too. They all run twice, on the virtual
   screens and, with `YUNA_PLAYED_SCREENS`, on the played ones; `played_screen.rs` commands these.
-- **The contract of the outputs**: `crates/yuna-headless/tests/contract.rs`, on both backends.
+- **The contract of the outputs**: `crates/yuna-headless/tests/contract.rs`, on both headless backends and on the monitors' one, over a played kernel.
 - **Robustness**: `misbehaving.rs` and `x11_misbehaving.rs` run hostile clients beside a
   well-behaved *sentinel*. Each story checks that Yuna's state stays sound
   (`Compositor::check_windows`, `Compositor::check_popups_and_keyboard`), that the sentinel is
