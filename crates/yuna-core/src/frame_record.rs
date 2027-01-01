@@ -305,6 +305,15 @@ impl SeatRecord {
         }
     }
 
+    /// Frame `frame`, if it is kept, was promised a refresh and never shown.
+    pub(crate) fn never_shown(&mut self, frame: FrameId) {
+        let mut kept = self.frames.kept.iter_mut();
+        if let Some(record) = kept.find(|record| record.id == frame) {
+            record.presented = None;
+            record.outcome = FrameOutcome::Failed;
+        }
+    }
+
     /// The frames of `output` after the one numbered `after`, with the inputs and commits they
     /// cover, within `limits`; `recorded` is how many frames the output has recorded, its
     /// newest's number. Frames are given in order while the inputs and commits they cover stay

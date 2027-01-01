@@ -1,8 +1,8 @@
 //! A real screen, played: what the core meets on a display, on command and without one.
 //!
 //! As VKMS, the kernel's display without a monitor, a screen holds one frame until its refresh, and is busy
-//! for another meanwhile. The rest a [`Player`] asks: a frame refused or shown late, a plane taken by
-//! something else, a mode the monitor does not have, a connector unplugged.
+//! for another meanwhile. The rest a [`Player`] asks: a frame refused, shown late or never, a plane taken by
+//! something else, a display taken by another program, a mode the monitor does not have, a connector unplugged.
 
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
@@ -15,6 +15,8 @@ use yuna_output::{
 };
 use yuna_types::{FrameId, OutputId};
 
+/// How long a frame that never shows is waited for before it is told as failed.
+pub const GIVES_UP_AFTER: Duration = Duration::from_secs(1);
 /// How many frames shown a [`Player`] remembers of each screen.
 const REMEMBERED: usize = 64;
 
@@ -55,7 +57,14 @@ struct Part {
     refuses: u32,
     busy: u32,
     late: u32,
+    /// How many of the next frames it never shows.
+    lost: u32,
+    /// Whether it says that it will tell a frame shown [`GIVES_UP_AFTER`] later than it may.
+    says_late: bool,
     plane_taken: bool,
+    /// Whether another program has the display, and whether it has yet to tell that it is back.
+    away: bool,
+    back: bool,
     unplugged: bool,
     /// Whether it told that it is unplugged.
     told_unplugged: bool,
@@ -64,6 +73,12 @@ struct Part {
 }
 
 impl Board {
+    fn wake(&self) {
+        if let Some(wake) = &*self.wake.borrow() {
+            wake();
+        }
+    }
+
     fn part(&self, id: OutputId) -> RefMut<'_, Part> {
         RefMut::map(self.parts.borrow_mut(), |parts| {
             parts.entry(id).or_default()
@@ -98,6 +113,34 @@ impl Player {
         self.board.part(id).late = frames;
     }
 
+    /// The next `frames` frames of output `id` never show, though it takes them: one that the core asks about is told as
+    /// failed [`GIVES_UP_AFTER`] later.
+    pub fn lose(&self, id: OutputId, frames: u32) {
+        self.board.part(id).lost = frames;
+    }
+
+    /// Output `id`'s screen says that it may tell a frame shown as late as [`GIVES_UP_AFTER`] after, as a real one
+    /// does, which knows no better: [`Player::wake`] has it heard before. Or it says the very time again.
+    pub fn say_late_when_it_tells(&self, id: OutputId, late: bool) {
+        self.board.part(id).says_late = late;
+    }
+
+    /// Wakes the core, which hears every screen.
+    pub fn wake(&self) {
+        self.board.wake();
+    }
+
+    /// Another program takes the display that shows output `id`, or gives it back, and the core is woken.
+    pub fn take_back(&self, id: OutputId, taken: bool) {
+        let mut part = self.board.part(id);
+        part.away = taken;
+        part.back = !taken;
+        drop(part);
+        if !taken {
+            self.board.wake();
+        }
+    }
+
     /// Something else takes the plane output `id`'s frames show on, or gives it back: every frame is
     /// refused meanwhile.
     pub fn take_plane(&self, id: OutputId, taken: bool) {
@@ -112,9 +155,7 @@ impl Player {
     /// Unplugs output `id`'s connector, and wakes the core.
     pub fn unplug(&self, id: OutputId) {
         self.board.part(id).unplugged = true;
-        if let Some(wake) = &*self.board.wake.borrow() {
-            wake();
-        }
+        self.board.wake();
     }
 
     /// The last frames output `id`'s screen took, 64 at most, each with the refresh it shows at.
@@ -142,6 +183,7 @@ impl Backend for PlayedScreens {
             timing: Timing::new(&mode, now, 0),
             waiting: None,
             to_tell: Vec::new(),
+            to_fail: Vec::new(),
             board: Rc::clone(&self.board),
         }))
     }
@@ -175,6 +217,8 @@ struct PlayedScreen {
     waiting: Option<RefreshAt>,
     /// The frames to tell shown, each at the refresh it does show at.
     to_tell: Vec<(FrameId, RefreshAt)>,
+    /// The frames to tell failed, and when.
+    to_fail: Vec<(FrameId, Duration)>,
     board: Rc<Board>,
 }
 
@@ -202,6 +246,9 @@ impl Screen for PlayedScreen {
         let mut part = self.board.part(self.id);
         if part.unplugged {
             return refused("its connector is unplugged");
+        }
+        if part.away {
+            return Err(NotShown::Away);
         }
         if part.plane_taken {
             return refused("its plane is taken");
@@ -234,6 +281,14 @@ impl Screen for PlayedScreen {
             promised
         };
         self.waiting = Some(shown);
+        if part.lost > 0 {
+            part.lost -= 1;
+            if frame.tell {
+                let at = frame.now.saturating_add(GIVES_UP_AFTER);
+                self.to_fail.push((frame.frame, at));
+            }
+            return Ok(promised);
+        }
         if frame.tell {
             self.to_tell.push((frame.frame, shown));
         }
@@ -245,14 +300,28 @@ impl Screen for PlayedScreen {
     }
 
     fn next_news(&self) -> Option<Duration> {
-        self.to_tell.iter().map(|(_, shown)| shown.at).min()
+        let late = match self.board.part(self.id).says_late {
+            true => GIVES_UP_AFTER,
+            false => Duration::ZERO,
+        };
+        let shown = self.to_tell.iter().map(|(_, shown)| shown.at + late);
+        let failed = self.to_fail.iter().map(|(_, at)| *at);
+        shown.chain(failed).min()
     }
 
     fn news(&mut self, now: Duration) -> Option<News> {
         let mut part = self.board.part(self.id);
         if part.unplugged {
             self.to_tell.clear();
+            self.to_fail.clear();
             return (!std::mem::replace(&mut part.told_unplugged, true)).then_some(News::Lost);
+        }
+        if std::mem::take(&mut part.back) {
+            return Some(News::Back);
+        }
+        if let Some(place) = self.to_fail.iter().position(|(_, at)| *at <= now) {
+            let (frame, _) = self.to_fail.remove(place);
+            return Some(News::Failed { frame });
         }
         crate::take_shown(&mut self.to_tell, now)
     }
