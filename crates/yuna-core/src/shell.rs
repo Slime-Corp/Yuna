@@ -36,7 +36,7 @@ use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_surface::WlSurface;
 use wayland_server::{DisplayHandle, Resource};
 use yuna_ipc::{Refusal, cut_text};
-use yuna_layout::{MAX_SIZE, OpenOptions, WindowInfo};
+use yuna_layout::{MAX_SIZE, OpenOptions};
 use yuna_motion::Change;
 use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
@@ -352,8 +352,6 @@ struct OutputsNow(FxHashMap<OutputId, Option<OutputNow>>);
 pub(crate) struct PagesRead {
     /// The windows walked in id order.
     pub walked: u64,
-    /// The window states read from the layout, in its one walk: every window's.
-    pub states: u64,
     /// The windows whose application id or process a page's filters read.
     pub facts: u64,
     /// The windows the pages described: those they give.
@@ -976,18 +974,12 @@ impl State {
     pub(crate) fn describe_windows(&self) -> Vec<WindowDescription> {
         let now = self.clock.now();
         let mut outputs = OutputsNow::default();
-        // Every window's state in one walk of the layout, not one search of a workspace's
-        // windows each.
-        let mut states: FxHashMap<WindowId, WindowInfo> =
-            self.layout.window_states().into_iter().collect();
         // The ids in order are the order windows opened in.
         self.windows
             .open()
             .filter_map(|window| {
-                let toplevel = self.windows.of(window)?;
-                let info = states.remove(&window)?;
-                let facts = self.window_facts(toplevel);
-                Some(self.describe_window(window, toplevel, facts, info, &mut outputs, now))
+                let facts = self.window_facts(self.windows.of(window)?);
+                self.describe_window(window, facts, &mut outputs, now)
             })
             .collect()
     }
@@ -995,8 +987,7 @@ impl State {
     /// The pages `asks` ask for (`Compositor::windows_pages`), in their order, each window
     /// described as [`State::describe_windows`] describes it, and what the walk read for them.
     ///
-    /// One walk serves every page. The layout's window states are read once, every window's
-    /// (`Layout::window_states`), never a search of a workspace's windows for each window. The
+    /// One walk serves every page. The
     /// windows are walked in id order from the lowest cursor, until each page is full and has
     /// met one more window that it takes, or none is left: a page knows whether more windows
     /// match after it without describing them. A window's application id and process are read
@@ -1010,9 +1001,6 @@ impl State {
         if asks.is_empty() {
             return (Vec::new(), read);
         }
-        let states: FxHashMap<WindowId, WindowInfo> =
-            self.layout.window_states().into_iter().collect();
-        read.states = states.len() as u64;
         let mut listed: Vec<Vec<WindowId>> = vec![Vec::new(); asks.len()];
         let mut more = vec![false; asks.len()];
         let mut open = asks.len();
@@ -1023,14 +1011,15 @@ impl State {
                 break;
             }
             read.walked += 1;
-            let (Some(info), Some(toplevel)) = (states.get(&window), self.windows.of(window))
+            let (Some(seat), Some(toplevel)) =
+                (self.layout.seat_of_window(window), self.windows.of(window))
             else {
                 continue;
             };
             let mut facts = FilterFacts::default();
             for (index, ask) in asks.iter().enumerate() {
                 let looking = !more[index]
-                    && ask.seat == info.seat
+                    && ask.seat == seat
                     && ask.after.is_none_or(|after| window > after);
                 if !looking || !facts.pass(self, toplevel, ask) {
                     continue;
@@ -1053,11 +1042,8 @@ impl State {
                 let windows: Vec<WindowDescription> = listed
                     .into_iter()
                     .filter_map(|window| {
-                        let toplevel = self.windows.of(window)?;
-                        // Cloned: two pages may give the same window.
-                        let info = states.get(&window)?.clone();
-                        let facts = self.window_facts(toplevel);
-                        Some(self.describe_window(window, toplevel, facts, info, &mut outputs, now))
+                        let facts = self.window_facts(self.windows.of(window)?);
+                        self.describe_window(window, facts, &mut outputs, now)
                     })
                     .collect();
                 read.described += windows.len() as u64;
@@ -1111,20 +1097,22 @@ impl State {
         })
     }
 
-    /// `window`, whose record is `toplevel`, as it says of itself (`facts`) and as the layout
-    /// holds it (`info`): where its output's frame draws it at `now`, and its place there, that
-    /// output read from `outputs`, and into it the first time. Its workspace's id is read from
-    /// the layout's record of it (`Layout::window_place`), at a cost that grows with its seat's
-    /// workspaces, never with their windows; its texts are cut as its events cut them.
+    /// `window` as it says of itself (`facts`) and as the layout holds it: where its output's
+    /// frame draws it at `now`, and its place there, that output read from `outputs`, and into it
+    /// the first time. The layout finds it at a cost that grows with its seat's workspaces, never
+    /// with their windows (`Layout::window_place`); its texts are cut as its events cut them. None
+    /// for a window that the layout does not hold.
     fn describe_window(
         &self,
         window: WindowId,
-        toplevel: &Toplevel,
         facts: WindowFacts,
-        info: WindowInfo,
         outputs: &mut OutputsNow,
         now: Duration,
-    ) -> WindowDescription {
+    ) -> Option<WindowDescription> {
+        let toplevel = self.windows.of(window)?;
+        let held = self.layout.window_place(window)?;
+        let state = self.layout.window_state(window)?;
+        let workspace = self.layout.workspace_name(held.workspace);
         let WindowFacts {
             shell,
             app_id,
@@ -1132,33 +1120,30 @@ impl State {
             pid,
         } = facts;
         // A minimised window is on no output, before the arrangement that tells it so.
-        let shown_on = toplevel.shown_on.filter(|_| !info.minimised);
+        let shown_on = toplevel.shown_on.filter(|_| !state.minimised);
         let on_output = shown_on.and_then(|output| self.output_now(output, outputs, now));
         let rect = on_output.and_then(|output| output.drawn.get(&window).copied());
         let place = on_output.and_then(|output| output.places.get(&window).copied());
         let motion_ends = on_output.and_then(|output| output.motion_ends);
-        WindowDescription {
+        Some(WindowDescription {
             id: window,
             shell,
             app_id: app_id.map(cut_in_place),
             title: title.map(cut_in_place),
             pid,
-            seat: info.seat,
+            seat: held.seat,
             output: shown_on,
-            workspace_id: self
-                .layout
-                .window_place(window)
-                .map(|place| place.workspace),
-            workspace: info.workspace.map(cut_in_place),
+            workspace_id: Some(held.workspace),
+            workspace: workspace.map(|name| cut_text(name).to_owned()),
             rect,
             place,
             motion_ends,
-            focused: self.layout.focused(info.seat) == Some(window),
-            floating: info.floating,
-            fullscreen: info.fullscreen,
-            minimised: info.minimised,
+            focused: self.layout.focused(held.seat) == Some(window),
+            floating: state.floating,
+            fullscreen: state.fullscreen,
+            minimised: state.minimised,
             unresponsive: toplevel.x11().is_some_and(|x11| self.x11_unresponsive(x11)),
-        }
+        })
     }
 
     /// Output `id` at `now`, as hit tests read it, from `outputs`, read into it the first time:
@@ -1264,10 +1249,9 @@ impl State {
     /// configure it has. Before it is mapped, the window will open so, and a configure says it
     /// if the first one is past.
     fn request_fullscreen(&mut self, root: &WlSurface, fullscreen: bool) {
-        let result = self.window_of(root).map(|window| {
-            self.events.window_state_changed(window);
-            (window, self.layout.set_fullscreen(window, fullscreen))
-        });
+        let result = self
+            .window_of(root)
+            .map(|window| (window, self.layout.set_fullscreen(window, fullscreen)));
         match result {
             Some((window, outcome)) => self.answer_request(root, window, outcome),
             None => {
@@ -1334,7 +1318,6 @@ impl State {
             return Ok(());
         }
         self.layout.minimise(window).map_err(refusal)?;
-        self.events.window_state_changed(window);
         // It waits for nothing from now on, not even until the arrangement. A window the layout
         // holds with no client (a test seam) has nothing to wait for.
         let root = self

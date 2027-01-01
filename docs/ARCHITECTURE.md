@@ -197,12 +197,12 @@ own rules.
   place: its column, its index there, the column's width, fullscreen, or its floating rectangle
   and pin. `Layout::focus_window`, which activation and `FocusWindow` reach, puts one back there;
   an operation that would move or reshape one is refused (`WindowMinimised`).
-- **Reading it.** The compositor reads `Layout::arrange`: each window an output shows, bottom to
+- **Reading it.** `Layout::arrange_into`, which motion calls and the compositor reads by `Motion::arranged`, gives each window an output shows, bottom to
   top, with the size it is asked, its rectangle on the output's pixel grid, its states, and its
-  workspace, layer and column, which motion follows. Where one window is, `Layout::window_place`,
-  costs a search of its seat's workspaces; its state too, `Layout::window`, a search of its
-  workspace's windows; every window's state at once, `Layout::window_states`, one walk. Nothing in
-  the model runs between operations.
+  workspace, layer and column. Where one window is, `Layout::window_place`,
+  costs a search of its seat's workspaces; its state, `Layout::window_state`, a lookup.
+  `Layout::take_changed` names the windows whose state operations changed. Nothing in the model
+  runs between operations.
 - **Clients' sizes.** A window has the size it is *asked*, for its configure, and the size its
   client *committed*, which it is drawn at. The compositor passes on each client's limits and
   committed geometry. A dialog opens floating, centred on its parent.
@@ -223,8 +223,8 @@ an arrangement.
   object and reads no clock.
 - **The flow.** After a change of the layout, the compositor calls `Motion::update` at the
   refresh's time. At each refresh, `Motion::frame` gives each window's rectangle and alpha at the
-  time the frame is shown; `Motion::end` says when the output's motion ends; `told_visible`,
-  which windows are told they are shown.
+  time the frame is shown; `Motion::end` says when the output's motion ends; `arranged`, where the
+  layout puts each window; `told_visible`, which windows are told they are shown.
 - **Its invariants.** Springs and curves are computed in closed form from their start alone,
   exact at their end ([ADR-0053](adr/0053-springs-in-closed-form-keeping-their-velocity.md)): a
   motion rests exactly at its arrangement, and then nothing runs. A spring retargeted keeps its

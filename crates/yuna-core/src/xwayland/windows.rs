@@ -1352,13 +1352,13 @@ impl State {
             _ if !x11_window.requested => requested,
             None => given,
             Some((id, shown_on)) => {
-                let fullscreen = self.layout.window(id).is_some_and(|info| info.fullscreen);
+                let state = self.layout.window_state(id).unwrap_or_default();
                 let emulated = shown_on
                     .and_then(|output| self.output_index(output))
                     .and_then(|index| {
                         emulated_rect(&x11_window.properties, &self.outputs[index], scale)
                     });
-                match (fullscreen, emulated) {
+                match (state.fullscreen, emulated) {
                     (true, Some(emulated)) if emulated == requested => requested,
                     _ => given,
                 }
@@ -1384,16 +1384,13 @@ impl State {
         });
         match open {
             Some((root, id)) => {
-                let info = self.layout.window(id);
+                let state = self.layout.window_state(id).unwrap_or_default();
                 if change.fullscreen {
-                    let current = info.as_ref().is_some_and(|info| info.fullscreen);
-                    self.events.window_state_changed(id);
-                    let outcome = self.layout.set_fullscreen(id, wanted(current));
+                    let outcome = self.layout.set_fullscreen(id, wanted(state.fullscreen));
                     self.answer_request(&root, id, outcome);
                 }
                 if change.maximized {
-                    let current = info.as_ref().is_some_and(|info| info.full_width);
-                    let outcome = self.layout.set_full_width(id, wanted(current));
+                    let outcome = self.layout.set_full_width(id, wanted(state.full_width));
                     self.answer_request(&root, id, outcome);
                 }
             }
@@ -1451,7 +1448,7 @@ impl State {
         else {
             return;
         };
-        let seat = self.layout.window(id).map(|info| info.seat);
+        let seat = self.layout.seat_of_window(id);
         let focused_client = seat
             .and_then(|seat| self.layout.focused(seat))
             .and_then(|focused| self.windows.of(focused))

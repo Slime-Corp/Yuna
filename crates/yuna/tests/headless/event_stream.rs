@@ -1959,10 +1959,7 @@ fn an_activation_that_hides_an_empty_unnamed_workspace_tells_it_removed() {
         "{hidden:?}"
     );
 
-    let read = (
-        compositor.workspaces_described_for_events(),
-        compositor.workspace_window_ids_copied_for_events(),
-    );
+    let read = compositor.workspaces_described_for_events();
     client.activate(&token, window);
     client.roundtrip(&mut compositor);
     crate::advance_to(&mut compositor, &mut client, crate::boundary(start, 3));
@@ -1976,12 +1973,9 @@ fn an_activation_that_hides_an_empty_unnamed_workspace_tells_it_removed() {
         "{activated:?}"
     );
     assert_eq!(
-        (
-            compositor.workspaces_described_for_events(),
-            compositor.workspace_window_ids_copied_for_events(),
-        ),
-        (read.0 + 1, read.1 + 1),
-        "the one workspace left read once, its window's id copied"
+        compositor.workspaces_described_for_events(),
+        read + 1,
+        "the one workspace left read once"
     );
 }
 

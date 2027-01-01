@@ -8,7 +8,7 @@ use yuna_layout::{Layer, Layout, Placed, ShownWorkspaces};
 use yuna_types::{ColumnId, EPSILON, OutputId, Rect, Scale, WindowId, WorkspaceId};
 
 use super::special::SpecialFade;
-use super::switch::{Slide, Switch};
+use super::switch::{Slide, Stacked, Switch};
 use super::{Drawn, Settings};
 use crate::{Curve, CurveParams, Spring, SpringParams};
 
@@ -50,6 +50,34 @@ pub(super) struct OutputMotion {
     overlapping: Vec<WindowId>,
     /// When the last motion ends; the last update's time when none runs.
     end: Duration,
+    /// Memory kept while no switch or fade needs it.
+    spare: Spare,
+}
+
+/// The memory of a switch's stack and of a fade's windows, both empty.
+#[derive(Debug, Clone, Default)]
+struct Spare {
+    stack: Vec<Stacked>,
+    hidden: Vec<Placed>,
+}
+
+/// The lists an update works with, whose memory alone is kept from one to the next: a warm update
+/// allocates nothing.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Working {
+    /// The windows drawn right before the update.
+    before: Vec<Placed>,
+    /// Where each of them is in `before`.
+    index: FxHashMap<WindowId, usize>,
+    /// The windows fullscreen before and after it, and the workspaces where that changed.
+    fullscreen: [FxHashSet<(WorkspaceId, WindowId)>; 2],
+    instant: FxHashSet<WorkspaceId>,
+    /// The left edge of each column of a strip, before and after it.
+    lefts: [FxHashMap<ColumnId, f64>; 2],
+    /// The windows drawn after it.
+    drawn: FxHashSet<WindowId>,
+    /// The output's workspaces, in order.
+    order: Vec<WorkspaceId>,
 }
 
 /// A window's offset from its place, decaying to 0 on the windows' spring, on each axis.
@@ -139,74 +167,116 @@ struct Displacement {
 }
 
 impl OutputMotion {
-    /// The output's motion after an update at `now`, from `previous`, its motion until then;
-    /// `None` when the layout does not know `output`.
+    /// The output's motion after an update at `now`, from `previous`, its motion until then, in the
+    /// memory of `old`, one it no longer needs; `None` when the layout does not know `output`.
     pub fn update(
-        previous: Option<OutputMotion>,
+        (previous, old): (Option<&OutputMotion>, Option<OutputMotion>),
         layout: &Layout,
         output: OutputId,
         now: Duration,
         animate: bool,
         settings: &Settings,
+        working: &mut Working,
     ) -> Option<OutputMotion> {
         let rect = layout.output_rect(output).ok()?;
         let scale = layout.output_scale(output).ok()?;
-        let arranged = layout.arrange(output).ok()?;
         let shown = layout.shown_workspaces(output).ok()?;
-        let now = previous.as_ref().map_or(now, |p| now.max(p.updated));
-        let mut next = OutputMotion::at_rest(rect, scale, now, arranged, &shown);
+        let now = previous.map_or(now, |p| now.max(p.updated));
+        let mut next = OutputMotion::empty(rect, scale, now, &shown, old);
+        layout.arrange_into(output, &mut next.arranged).ok()?;
+        next.rest(&shown);
         if let Some(previous) = previous {
-            next.remember_focus(&previous);
+            next.remember_focus(previous);
             if animate && previous.rect == rect && previous.scale == scale {
-                next.follow(&previous, layout, output, &shown, settings);
+                next.follow(previous, layout, output, &shown, settings, working);
             }
         }
         Some(next)
     }
 
-    /// The output at rest on `arranged`: every window at its place, every camera at its view.
-    fn at_rest(
+    /// An output that draws nothing, in the memory of `old`.
+    fn empty(
         rect: Rect,
         scale: Scale,
         now: Duration,
-        arranged: Vec<Placed>,
         shown: &ShownWorkspaces,
+        old: Option<OutputMotion>,
     ) -> OutputMotion {
-        let mut overlapping: Vec<WindowId> = arranged
-            .iter()
-            .filter(|placed| placed.rect.overlaps(&rect))
-            .map(|placed| placed.window)
-            .collect();
-        overlapping.sort_unstable();
-        overlapping.dedup();
-        let cameras = [Some(shown.main), shown.special]
-            .into_iter()
-            .flatten()
-            .filter_map(|view| {
-                let camera = Camera {
-                    view_x: view.view_x?,
-                    spring: None,
-                    focused_column: focused_column(&arranged, view.id),
-                };
-                Some((view.id, camera))
-            })
-            .collect();
+        let (main, special) = (shown.main.id, shown.special.map(|view| view.id));
+        let Some(mut old) = old else {
+            return OutputMotion {
+                rect,
+                scale,
+                updated: now,
+                arranged: Vec::new(),
+                main,
+                special,
+                switch: None,
+                switch_end: now,
+                sliding: Vec::new(),
+                fade: None,
+                offsets: FxHashMap::default(),
+                cameras: FxHashMap::default(),
+                told: Vec::new(),
+                overlapping: Vec::new(),
+                end: now,
+                spare: Spare::default(),
+            };
+        };
+        old.drop_switch();
+        old.drop_fade();
+        old.arranged.clear();
+        old.offsets.clear();
+        old.cameras.clear();
+        old.told.clear();
+        old.overlapping.clear();
         OutputMotion {
             rect,
             scale,
             updated: now,
-            arranged,
-            main: shown.main.id,
-            special: shown.special.map(|view| view.id),
-            switch: None,
+            main,
+            special,
             switch_end: now,
-            sliding: Vec::new(),
-            fade: None,
-            offsets: FxHashMap::default(),
-            cameras,
-            told: overlapping.clone(),
-            overlapping,
             end: now,
+            ..old
+        }
+    }
+
+    /// Puts what is arranged at rest: every window at its place, every camera at its view.
+    fn rest(&mut self, shown: &ShownWorkspaces) {
+        let on_the_output = |placed: &&Placed| placed.rect.overlaps(&self.rect);
+        let overlapping = self.arranged.iter().filter(on_the_output);
+        self.overlapping.extend(overlapping.map(|it| it.window));
+        self.overlapping.sort_unstable();
+        self.overlapping.dedup();
+        self.told.extend_from_slice(&self.overlapping);
+        for view in [Some(shown.main), shown.special].into_iter().flatten() {
+            if let Some(view_x) = view.view_x {
+                let camera = Camera {
+                    view_x,
+                    spring: None,
+                    focused_column: focused_column(&self.arranged, view.id),
+                };
+                self.cameras.insert(view.id, camera);
+            }
+        }
+    }
+
+    /// No switch is drawn any more; its memory is kept.
+    fn drop_switch(&mut self) {
+        if let Some(switch) = self.switch.take() {
+            self.spare.stack = switch.into_stack();
+        }
+        self.sliding.clear();
+    }
+
+    /// The special workspace fades no more; its memory is kept.
+    fn drop_fade(&mut self) {
+        if let Some(mut fade) = self.fade.take()
+            && fade.hidden.capacity() > 0
+        {
+            fade.hidden.clear();
+            self.spare.hidden = fade.hidden;
         }
     }
 
@@ -232,6 +302,7 @@ impl OutputMotion {
         output: OutputId,
         shown: &ShownWorkspaces,
         settings: &Settings,
+        working: &mut Working,
     ) {
         let now = self.updated;
         // A window of a special workspace fading out is drawn while it stays hidden: once
@@ -244,7 +315,7 @@ impl OutputMotion {
         };
         if settings.reduced_motion {
             self.follow_fade(previous, settings.special_fade.halved(), still_hidden);
-            self.follow_told(previous);
+            self.follow_told(previous, &mut working.drawn);
             self.end = self.latest_end();
             return;
         }
@@ -254,26 +325,47 @@ impl OutputMotion {
             params: settings.workspace_switch,
         };
         let drawn = previous.switch_at(now);
-        let order = || workspace_order(layout, output);
-        self.switch = Switch::follow(drawn, previous.main, self.main, order, now, slide);
-        if let Some(switch) = &self.switch {
-            for workspace in switch.workspaces() {
-                if workspace != self.main {
-                    let placed = layout
-                        .arrange_workspace(output, workspace)
-                        .unwrap_or_default();
-                    self.sliding
-                        .extend(placed.into_iter().filter(|p| p.layer != Layer::Pinned));
-                }
+        let list = &mut working.order;
+        let order = || {
+            let listed = list;
+            listed.clear();
+            if let Ok(workspaces) = layout.listed_workspaces(output) {
+                listed.extend(workspaces.map(|workspace| workspace.id));
             }
+            listed.as_slice()
+        };
+        let (main, stack) = (self.main, &mut self.spare.stack);
+        self.switch = Switch::follow(drawn, previous.main, main, order, now, slide, stack);
+        if let Some(switch) = &self.switch {
+            for workspace in switch.workspaces().filter(|&it| it != main) {
+                // Gone from the layout, it has no window to slide.
+                let _ = layout.arrange_workspace_into(output, workspace, &mut self.sliding);
+            }
+            self.sliding.retain(|placed| placed.layer != Layer::Pinned);
         }
         self.follow_fade(previous, settings.special_fade, still_hidden);
-        let before: Vec<&Placed> = previous.drawn_at(now).collect();
-        let instant = fullscreen_changed(&before, self.drawn_places());
-        self.follow_cameras(previous, &before, shown, &instant, settings.camera);
-        self.follow_offsets(previous, &before, &instant, settings.windows);
+        let Working {
+            before,
+            index,
+            fullscreen,
+            instant,
+            lefts,
+            drawn,
+            ..
+        } = working;
+        before.clear();
+        before.extend(previous.drawn_at(now));
+        fullscreen_changed(before, self.drawn_places(), fullscreen, instant);
+        self.follow_cameras(
+            previous,
+            (&before[..], lefts),
+            shown,
+            instant,
+            settings.camera,
+        );
+        self.follow_offsets(previous, (&before[..], index), instant, settings.windows);
         self.end_switch();
-        self.follow_told(previous);
+        self.follow_told(previous, drawn);
         self.end = self.latest_end();
     }
 
@@ -295,8 +387,7 @@ impl OutputMotion {
             .map(Camera::end);
         self.switch_end = windows.chain(cameras).fold(switch.end(), Duration::max);
         if self.switch_end <= self.updated {
-            self.switch = None;
-            self.sliding.clear();
+            self.drop_switch();
         }
     }
 
@@ -321,17 +412,22 @@ impl OutputMotion {
                 } else {
                     previous.fade.as_ref().map_or(&[], |fade| &fade.hidden)
                 };
-                let hidden: Vec<Placed> = places
-                    .iter()
-                    .filter(|placed| placed.workspace == was && still_hidden(placed.window))
-                    .copied()
-                    .collect();
+                let hidden = &mut self.spare.hidden;
+                hidden.extend(
+                    places
+                        .iter()
+                        .filter(|placed| placed.workspace == was && still_hidden(placed.window)),
+                );
                 // A workspace with nothing left to draw needs no fade.
-                (!hidden.is_empty()).then(|| SpecialFade::hiding(was, alpha, hidden, now))
+                (!hidden.is_empty())
+                    .then(|| SpecialFade::hiding(was, alpha, std::mem::take(hidden), now))
             }
             (None, None) => None,
         };
-        self.fade = fade.filter(|fade| !fade.is_done(now));
+        self.fade = fade;
+        if self.fade.as_ref().is_some_and(|fade| fade.is_done(now)) {
+            self.drop_fade();
+        }
     }
 
     /// The cameras after the update. Each scrolling workspace shown before and after, and not
@@ -343,7 +439,7 @@ impl OutputMotion {
     fn follow_cameras(
         &mut self,
         previous: &OutputMotion,
-        before: &[&Placed],
+        (before, lefts): (&[Placed], &mut [FxHashMap<ColumnId, f64>; 2]),
         shown: &ShownWorkspaces,
         instant: &FxHashSet<WorkspaceId>,
         params: SpringParams,
@@ -362,7 +458,9 @@ impl OutputMotion {
             else {
                 continue;
             };
-            let shift = anchor_shift(before, &self.arranged, view.id, old, view_x, focus);
+            column_lefts(before, view.id, &mut lefts[0]);
+            column_lefts(&self.arranged, view.id, &mut lefts[1]);
+            let shift = anchor_shift(lefts, old, view_x, focus);
             let camera = old.follow(shift, view_x, focus, now, params, tolerance);
             self.cameras.insert(view.id, camera);
         }
@@ -372,15 +470,13 @@ impl OutputMotion {
             .flat_map(Switch::workspaces)
             .chain(self.fade.as_ref().map(|fade| fade.workspace))
             .filter(|&workspace| workspace != self.main && Some(workspace) != self.special);
-        let mut kept = Vec::new();
         for workspace in beside {
             if let Some(camera) = previous.cameras.get(&workspace)
                 && previous.draws(workspace, now)
             {
-                kept.push((workspace, *camera));
+                self.cameras.insert(workspace, *camera);
             }
         }
-        self.cameras.extend(kept);
     }
 
     /// The windows' offsets after the update. A window drawn before and after that keeps its
@@ -391,19 +487,22 @@ impl OutputMotion {
     fn follow_offsets(
         &mut self,
         previous: &OutputMotion,
-        before: &[&Placed],
+        (before, index): (&[Placed], &mut FxHashMap<WindowId, usize>),
         instant: &FxHashSet<WorkspaceId>,
         params: SpringParams,
     ) {
         let now = self.updated;
         let tolerance = self.tolerance();
-        let before: FxHashMap<WindowId, &Placed> = before
-            .iter()
-            .map(|&placed| (placed.window, placed))
-            .collect();
-        let mut offsets = FxHashMap::default();
+        index.clear();
+        index.extend(
+            before
+                .iter()
+                .zip(0..)
+                .map(|(placed, at)| (placed.window, at)),
+        );
+        let mut offsets = std::mem::take(&mut self.offsets);
         for placed in self.drawn_places() {
-            let Some(&old) = before.get(&placed.window) else {
+            let Some(old) = index.get(&placed.window).map(|&at| &before[at]) else {
                 continue;
             };
             // A pinned window floats over every workspace of the output: none makes it instant.
@@ -462,18 +561,15 @@ impl OutputMotion {
 
     /// The windows told they are visible after the update: those told at its time that are
     /// still drawn, and those whose place overlaps the output.
-    fn follow_told(&mut self, previous: &OutputMotion) {
-        let drawn: FxHashSet<WindowId> = self.drawn_places().map(|placed| placed.window).collect();
-        let mut told: Vec<WindowId> = previous
-            .told_visible(self.updated)
-            .iter()
-            .copied()
-            .filter(|window| drawn.contains(window))
-            .chain(self.overlapping.iter().copied())
-            .collect();
-        told.sort_unstable();
-        told.dedup();
-        self.told = told;
+    fn follow_told(&mut self, previous: &OutputMotion, drawn: &mut FxHashSet<WindowId>) {
+        drawn.clear();
+        drawn.extend(self.drawn_places().map(|placed| placed.window));
+        // At rest until now, it tells those whose place overlaps the output.
+        let told = previous.told_visible(self.updated).iter();
+        self.told
+            .extend(told.filter(|window| drawn.contains(window)));
+        self.told.sort_unstable();
+        self.told.dedup();
     }
 
     /// When the last motion that changes a frame ends. The windows and cameras of the special
@@ -502,17 +598,16 @@ impl OutputMotion {
     /// Ends every motion at once: the next frame is the arrangement.
     pub fn settle(&mut self) {
         let (main, special) = (self.main, self.special);
-        self.switch = None;
+        self.drop_switch();
         self.switch_end = self.updated;
-        self.sliding.clear();
-        self.fade = None;
+        self.drop_fade();
         self.offsets.clear();
         self.cameras
             .retain(|&workspace, _| workspace == main || Some(workspace) == special);
         for camera in self.cameras.values_mut() {
             camera.spring = None;
         }
-        self.told = self.overlapping.clone();
+        self.told.clone_from(&self.overlapping);
         self.end = self.updated;
     }
 
@@ -703,6 +798,11 @@ impl OutputMotion {
                 .is_some_and(|fade| fade.workspace == workspace)
     }
 
+    /// What the layout arranged at the last update.
+    pub fn arranged(&self) -> &[Placed] {
+        &self.arranged
+    }
+
     /// When the motions end; `None` at rest at `at`.
     pub fn end(&self, at: Duration) -> Option<Duration> {
         (self.end > at.max(self.updated)).then_some(self.end)
@@ -753,34 +853,29 @@ fn keeps_its_motion(old: &Placed, new: &Placed) -> bool {
     }
 }
 
-/// The workspaces where a window went fullscreen or left it, by the windows drawn before and
+/// Puts in `changed` the workspaces where a window went fullscreen or left it, by the windows drawn before and
 /// after an update; pinned windows aside, since the switch moves them between workspaces. Such
 /// a workspace's camera and offsets are instant: a game wants its output at once
 /// ([ADR-0055](../../../../docs/adr/0055-what-moves-first-and-animations-off-headless.md)).
 fn fullscreen_changed<'a>(
-    before: &[&Placed],
+    before: &[Placed],
     after: impl Iterator<Item = &'a Placed>,
-) -> FxHashSet<WorkspaceId> {
+    [was, is]: &mut [FxHashSet<(WorkspaceId, WindowId)>; 2],
+    changed: &mut FxHashSet<WorkspaceId>,
+) {
     let key = |placed: &Placed| {
         (placed.fullscreen && placed.layer != Layer::Pinned)
             .then_some((placed.workspace, placed.window))
     };
-    let before: FxHashSet<(WorkspaceId, WindowId)> =
-        before.iter().filter_map(|placed| key(placed)).collect();
-    let after: FxHashSet<(WorkspaceId, WindowId)> = after.filter_map(key).collect();
-    before
-        .symmetric_difference(&after)
-        .map(|&(workspace, _)| workspace)
-        .collect()
-}
-
-/// The workspaces of `output`, in order; none for an output the layout does not know. It costs a
-/// list of every window of each, which [`Layout::workspaces`] gives with them.
-fn workspace_order(layout: &Layout, output: OutputId) -> Vec<WorkspaceId> {
-    layout
-        .workspaces(output)
-        .map(|workspaces| workspaces.into_iter().map(|w| w.id).collect())
-        .unwrap_or_default()
+    was.clear();
+    was.extend(before.iter().filter_map(key));
+    is.clear();
+    is.extend(after.filter_map(key));
+    changed.clear();
+    changed.extend(
+        was.symmetric_difference(is)
+            .map(|&(workspace, _)| workspace),
+    );
 }
 
 /// The column of `workspace` that holds the seat's focus, if a window of its strip does.
@@ -804,17 +899,13 @@ fn focused_column(arranged: &[Placed], workspace: WorkspaceId) -> Option<ColumnI
 /// there before, else the focused column before if it is there after; with neither, the shift is
 /// 0. A column's position on the strip is its left edge plus the view: `rect.x + view_x`.
 ///
-/// Linear in `before` and `after`: each column's left edge is indexed once on each side.
+/// Each side is given as the left edges of its columns ([`column_lefts`]).
 fn anchor_shift(
-    before: &[&Placed],
-    after: &[Placed],
-    workspace: WorkspaceId,
+    [before_x, after_x]: &[FxHashMap<ColumnId, f64>; 2],
     old: &Camera,
     view_x: f64,
     focus: Option<ColumnId>,
 ) -> f64 {
-    let before_x = column_lefts(before.iter().copied(), workspace);
-    let after_x = column_lefts(after.iter(), workspace);
     let shift =
         |column| Some((after_x.get(&column)? + view_x) - (before_x.get(&column)? + old.view_x));
     let in_place = |column: &ColumnId| match (before_x.get(column), after_x.get(column)) {
@@ -838,13 +929,10 @@ fn anchor_shift(
         .unwrap_or(0.0)
 }
 
-/// The left edge of each column of `workspace` among `places`: its leftmost window's.
-fn column_lefts<'a>(
-    places: impl Iterator<Item = &'a Placed>,
-    workspace: WorkspaceId,
-) -> FxHashMap<ColumnId, f64> {
-    let mut lefts = FxHashMap::default();
-    for placed in places.filter(|placed| placed.workspace == workspace) {
+/// Puts in `lefts` the left edge of each column of `workspace` among `places`: its leftmost window's.
+fn column_lefts(places: &[Placed], workspace: WorkspaceId, lefts: &mut FxHashMap<ColumnId, f64>) {
+    lefts.clear();
+    for placed in places.iter().filter(|placed| placed.workspace == workspace) {
         if let Some(column) = placed.column {
             lefts
                 .entry(column)
@@ -852,5 +940,4 @@ fn column_lefts<'a>(
                 .or_insert(placed.rect.x);
         }
     }
-    lefts
 }

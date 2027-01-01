@@ -215,7 +215,7 @@ impl Rig {
     fn told(&self, at: Duration) -> Vec<u64> {
         self.motion
             .told_visible(OUTPUT, at)
-            .into_iter()
+            .iter()
             .map(|window| window.0)
             .collect()
     }

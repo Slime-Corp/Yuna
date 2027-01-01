@@ -427,11 +427,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   where it stops and gives `next`
   ([ADR-0179](adr/0179-replies-bounded-in-bytes-reserved-at-a-calls-start.md)): past a few
   hundred windows, its reply passes Claude Code's 25,000 tokens of tool output. Such a call has
-  the compositor describe every window of the seat that matches, those past the cut included. A
-  page describes its own windows alone since M2.6c, but still reads every window's state, in one
-  walk of the layout (`shell.rs`, `describe_windows_pages`): ADR-0183's "a page costs its windows
-  alone" holds for the descriptions, not that walk, which a layout that reads one window's state
-  without a search would end (M2.13). Kept: the tool's description says that such a call passes
+  the compositor describe every window of the seat that matches, those past the cut included. Kept: the tool's description says that such a call passes
   an agent's limit past a few hundred windows, where a reply stops and how to read on, and an
   agent that expects many windows pages.
 - `windows` with `colour` gives each window's colours whole, one entry for each of its surfaces
@@ -498,12 +494,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   in its line, up to 1 KiB more an event than the line alone (`yuna-socket/src/log.rs`). Kept: the line is
   written when first read, so that an event no reader reads costs no JSON, and dropping the texts
   then would need the log's readers to hold it mutably.
-- After any arrangement while a reader watches the events, every window told fullscreen, on every
-  seat, is read again with `Layout::window`, whose cost grows with its workspace's windows, and
-  every window told minimised that the layout says is back (`events.rs`,
-  `mark_states_others_change`): no change point names a fullscreen another window ended, nor a
-  window brought back by focusing. Kept: in use, one game window; a layout that reports the
-  windows whose state an operation changed would end it, with the layout's work at M2.13.
 - A client's program is the one whose tree its process is in, as its seat's init tells in the
   round that accepted it
   ([ADR-0174](adr/0174-agents-programs-in-a-namespace-per-seat-its-init-yuna-init.md)); a
@@ -625,11 +615,6 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   workspace: the oracles compare both as sets (`events.rs`). Kept: telling a position would tell
   again every workspace after one removed; paid if a reader needs the order, with Hollow's
   interface (Stage 2c).
-- A build that compares the workspaces reads every output's (`Layout::workspaces`), each
-  workspace's windows' ids copied and unused, however few changed: after a command that may add,
-  rename or empty one, an output added or removed, a window closed on an unnamed workspace not
-  last told shown, or an output that shows another (`events.rs`). Kept: the layout gives no
-  lighter read; one comes with the layout's work at M2.13.
 - A subscription's state and pages wait until no arrangement is pending (`yuna-socket/src/server.rs`): a
   client that changes the layout after every refresh holds them back as long. Kept: the wait keeps a page
   from mixing a window's new workspace with its old place. The scene, which alone draws since M2.9, changes neither reason.
@@ -902,11 +887,13 @@ Yuna's code were not traced, but where one is named.
   and no budget holds with programs open
   ([ADR-0100](adr/0100-the-budgets-of-yuna-mcp-at-their-conditions.md)). Paid at Stage 2b, with
   the owner's runs on the laptop.
-- A frame of a client's makes Yuna's own code allocate nothing, once warm; a change of the layout
-  and an answer to an agent still allocate, some 5 blocks a frame in the parity script's
-  `motion`, whose windows are moved every few frames. The target is none on a moving frame too, counted at each push
-  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Paid with the layout's lists read
-  without a copy, at M2.13 (xdg-shell and popups).
+- A frame of a client's makes Yuna's own code allocate nothing, once warm, nor does following a change of
+  the layout: its arrangement, its motion and its drawing. The parity script's `motion`, whose windows are moved every few frames, still counts 2.4 blocks a frame, some 57 a change:
+  what wayland-server makes to read the clients' answers and Smithay's buffer handler to take their buffers, and an agent's call with the
+  events and the answer it reads, where the layout's operation itself was not told apart. The target is none on a moving frame too, but for an agent's
+  call, whose text is its own, counted at each push
+  ([ADR-0140](adr/0140-rust-1-100s-features-what-yuna-takes.md)). Smithay's part is paid when it leaves (M2.19), wayland-server's by M2.25
+  (Wayland's wire).
 - The parity script's "context switches at rest" is not free of the machine's load, though its
   threshold rests on a spread of 0: on 2026-12-24, beside other builds, 4 runs of 17 read 3 in
   place of 2, the pinned baseline's `idle` among them, and the verdict was "worse". Repeated 7

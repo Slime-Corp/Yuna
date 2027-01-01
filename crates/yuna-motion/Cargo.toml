@@ -15,6 +15,12 @@ yuna-types = { path = "../yuna-types" }
 [dev-dependencies]
 proptest.workspace = true
 
+# Counted allocations: a binary of its own with no test harness, so that no other thread (the
+# harness's own) allocates while it counts.
+[[test]]
+name = "allocations"
+harness = false
+
 [features]
 # The parity script's canary (ADR-0142's controls), which the script must flag:
 # work added to an animated `Motion::update`. Off in every shipped build; `yuna-bench parity run --canary` turns it on
