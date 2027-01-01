@@ -59,9 +59,10 @@ png = "0.18.1"
 x11rb = { version = "0.14.0", default-features = false, features = ["randr", "sync"] }
 # The D-Bus wire format of the accessibility bus's messages, zbus's `wire` module alone: without
 # its default features it holds no connection, no runtime and no executor (crates/yuna-mcp/src/dbus/).
-# zvariant, its former home, is unmaintained (RUSTSEC-2026-0370). 6.10.0 at least: before it, a
-# message of 1 MiB could take 3 GiB of memory to read (RUSTSEC-2026-0740).
-zbus = { version = "6.10.0", default-features = false }
+# zvariant, its former home, is unmaintained (RUSTSEC-2026-0370). Before 6.10.0, a message of 1 MiB
+# could take 3 GiB of memory to read (RUSTSEC-2026-0740); before 6.12.0, its services, which Yuna does
+# not use, could deadlock (RUSTSEC-2026-0752).
+zbus = { version = "6.12.0", default-features = false }
 # The crates below the next one are those Smithay depends on and Yuna names itself, rather than
 # through Smithay's re-exports (ADR-0139): the versions Cargo.lock holds, so that Yuna and Smithay
 # share one copy; each MIT. Each crate turns on the features it uses.
