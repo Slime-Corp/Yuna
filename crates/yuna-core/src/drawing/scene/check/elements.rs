@@ -38,7 +38,7 @@ use crate::drawing::render::{
     x11_surface_corner, x11_window_shown,
 };
 use crate::output::OutputState;
-use crate::popups::Popup;
+use crate::popups::OpenPopup;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -119,10 +119,12 @@ pub(super) fn elements(
     let mut elements = popups_of(renderer, state, output, &[Layer::Overlay]);
     elements.extend(layer_elements(renderer, state, output, Layer::Overlay));
     // Menus over no window are over every window.
-    for lone in &menus.lone {
+    for lone in menus.over_windows() {
         let shown = x11_menu_shown(&lone.surface, lone.corner, lone.x11_scale, output);
         elements.extend(x11_element(renderer, &lone.surface, shown, 1.0));
     }
+    let from_beside = state.popups_from_beside(output);
+    elements.extend(popups_elements(renderer, from_beside, output));
     let over_top = (stack.over_top, menus);
     elements.extend(windows_elements(renderer, state, output, over_top));
     if !stack.covered {
@@ -147,8 +149,16 @@ fn popups_of(
     output: &OutputState,
     layers: &[Layer],
 ) -> Vec<SurfaceElement> {
-    let popups = state.popups_of_layers(output, layers).into_iter().rev();
-    let elements = popups.flat_map(|(rect, popup)| {
+    popups_elements(renderer, state.popups_of_layers(output, layers), output)
+}
+
+/// The elements of `popups`, given back to front, each with its root's rectangle: front to back.
+fn popups_elements(
+    renderer: &mut NoDrawing,
+    popups: Vec<(Rect, &OpenPopup)>,
+    output: &OutputState,
+) -> Vec<SurfaceElement> {
+    let elements = popups.into_iter().rev().flat_map(|(rect, popup)| {
         popup_elements(renderer, std::slice::from_ref(popup), rect, 1.0, output)
     });
     elements.collect()
@@ -265,7 +275,7 @@ fn window_elements(
 /// window: a menu may overflow it.
 fn popup_elements(
     renderer: &mut NoDrawing,
-    popups: &[Popup<WlSurface>],
+    popups: &[OpenPopup],
     rect: Rect,
     alpha: f32,
     output: &OutputState,

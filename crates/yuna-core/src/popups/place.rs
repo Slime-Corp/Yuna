@@ -134,6 +134,8 @@ pub(crate) struct Place {
 pub(crate) struct Positioner {
     pub x: Along,
     pub y: Along,
+    /// Whether it is placed again as what decides its place changes.
+    pub is_reactive: bool,
 }
 
 /// The largest coordinate or size, in logical units, a positioner may hold. Placing a popup adds a

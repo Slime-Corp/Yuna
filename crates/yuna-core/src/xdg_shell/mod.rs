@@ -951,6 +951,11 @@ impl XdgShell {
         Some(self.popups.get(surface)?.positioner)
     }
 
+    /// Where the client of the popup `surface` was told last to show it; none before its first configure.
+    pub(crate) fn popup_told(&self, surface: &ObjectId) -> Option<Place> {
+        self.popups.get(surface)?.role.configures.told()
+    }
+
     /// Where the popup `surface` shows, from its parent's window geometry: as its configure said that its
     /// client had acknowledged as of its commit applied last.
     pub(crate) fn popup_corner(&self, surface: &ObjectId) -> (i32, i32) {

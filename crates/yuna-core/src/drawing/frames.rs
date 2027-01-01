@@ -927,6 +927,7 @@ impl State {
         }
         // Xwayland finds the window under the pointer through X11's stacking.
         self.restack_x11_windows();
+        self.popups_follow();
     }
 
     /// Records the output a toplevel is shown on, and sends its surfaces `wl_surface.enter` and

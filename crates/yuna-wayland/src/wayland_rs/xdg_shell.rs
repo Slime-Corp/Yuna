@@ -215,7 +215,8 @@ where
                 adjustment: u32::from(constraint_adjustment),
             },
             xdg_positioner::Request::SetOffset { x, y } => PositionerRequest::SetOffset { x, y },
-            // Reactive popups: M2.13's fifth part.
+            xdg_positioner::Request::SetReactive => PositionerRequest::SetReactive,
+            // `set_parent_size` and `set_parent_configure`: the core knows where the parent goes.
             _ => return,
         };
         state.positioner_request(&handle_of(client, resource), request);

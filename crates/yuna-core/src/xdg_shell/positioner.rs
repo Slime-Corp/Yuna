@@ -25,6 +25,7 @@ pub(super) struct Asked {
     gravity: (Side, Side),
     adjustments: u32,
     offset: (i32, i32),
+    is_reactive: bool,
 }
 
 impl Asked {
@@ -69,6 +70,7 @@ impl Asked {
                 self.adjustments = adjustment;
             }
             PositionerRequest::SetOffset { x, y } => self.offset = (x, y),
+            PositionerRequest::SetReactive => self.is_reactive = true,
         }
         Ok(())
     }
@@ -102,6 +104,7 @@ impl Asked {
                     resize: may(may::RESIZE_Y),
                 },
             },
+            is_reactive: self.is_reactive,
         })
     }
 }

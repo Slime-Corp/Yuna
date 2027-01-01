@@ -5,6 +5,8 @@
 //! The first window is a half-width column at (16, 16) logical units, after a gap: (24, 24) in
 //! pixels at scale 1.5. A popup's place is relative to its parent's window geometry.
 
+mod beside;
+
 use std::time::Duration;
 
 use yuna_core::{Compositor, MAX_POPUP_DEPTH, MAX_POPUPS_PER_WINDOW, OWNER_SEAT};
@@ -732,6 +734,89 @@ fn a_popup_follows_its_parent_popup() {
     assert_eq!(pixel(&mut compositor, 101, 101), GREEN_PIXEL);
     assert_eq!(pixel(&mut compositor, 102, 102), BLUE_PIXEL);
     assert_rests(&mut compositor);
+}
+
+/// A reactive popup is told its new place as its window moves, once, without the answer to a `reposition`
+/// that it did not ask; one that is not stays where it was placed. A window that stays where it is, or is
+/// hidden, tells it nothing.
+#[test]
+fn a_reactive_popup_is_placed_again_as_its_window_moves() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    // As wide as most of the output: slid against its right edge, wherever the window is.
+    let slid = Placement {
+        adjustment: ConstraintAdjustment::SlideX,
+        is_reactive: true,
+        ..Placement::below_right((2000, 100), (1200, 10, 1, 1))
+    };
+    let still = Placement {
+        is_reactive: false,
+        ..slid
+    };
+    let follows = client.map_popup(&mut compositor, Parent::Window(w), slid, GREEN);
+    let stays = client.map_popup(&mut compositor, Parent::Window(w), still, BLUE);
+    assert_eq!(client.popup(follows).configures.len(), 1);
+    assert_eq!(client.popup(follows).configures[0].x, 544);
+
+    let mut turn = 2;
+    let mut after = |compositor: &mut Compositor, client: &mut Client, command| {
+        compositor.command(owner(), command).expect("a command");
+        for _ in 0..60 {
+            advance_to(compositor, client, boundary(start, turn));
+            turn += 1;
+        }
+    };
+    let float = |on| Command::SetFloating { window: None, on };
+    after(&mut compositor, &mut client, float(true));
+    let placed = compositor.layout().arrange(OUTPUT).expect("the output");
+    let against_the_edge = 560 - placed[0].rect.x.round() as i32;
+    assert_ne!(against_the_edge, 544);
+    let popup = client.popup(follows);
+    assert_eq!(popup.configures.len(), 2);
+    let moved = popup.configures[1];
+    assert_eq!((moved.x, moved.width), (against_the_edge, 2000));
+    assert_eq!(popup.repositioned, Vec::<u32>::new());
+
+    after(&mut compositor, &mut client, float(true));
+    assert_eq!(client.popup(follows).configures.len(), 2);
+    let aside = Command::MoveWindowToSpecial {
+        window: None,
+        special: "aside".to_owned(),
+    };
+    after(&mut compositor, &mut client, aside);
+    assert_eq!(client.popup(follows).configures.len(), 2);
+    assert_eq!(client.popup(stays).configures.len(), 1);
+}
+
+/// A reactive submenu is placed again as the menu it is on moves, once the menu's client shows it there.
+#[test]
+fn a_reactive_popup_follows_the_popup_it_is_on() {
+    let mut compositor = manual_compositor();
+    let mut client = Client::connect(&mut compositor);
+    let start = compositor.now();
+    let w = mapped_window(&mut compositor, &mut client, start);
+    let menu_on = client.map_popup(&mut compositor, Parent::Window(w), menu(), GREEN);
+    let wide = Placement {
+        adjustment: ConstraintAdjustment::SlideX,
+        is_reactive: true,
+        ..Placement::below_right((2000, 100), (1200, 10, 1, 1))
+    };
+    let nested = client.map_popup(&mut compositor, Parent::Popup(menu_on), wide, BLUE);
+    assert_eq!(client.popup(nested).configures[0].x, 533);
+
+    let further = Placement::below_right((200, 100), (40, 40, 1, 1));
+    client.reposition_popup(menu_on, further, 1);
+    client.roundtrip(&mut compositor);
+    assert_eq!(client.popup(nested).configures.len(), 1);
+    client.ack_popup(menu_on);
+    client.commit_popup(menu_on);
+    client.roundtrip(&mut compositor);
+    // 30 further to the right: 30 less to go.
+    let configures = &client.popup(nested).configures;
+    assert_eq!(configures.len(), 2);
+    assert_eq!(configures[1].x, 503);
 }
 
 /// A positioner whose anchor rectangle ends past `i32::MAX`: Yuna's bound on positioner values

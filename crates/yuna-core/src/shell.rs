@@ -403,6 +403,17 @@ impl FilterFacts {
     }
 }
 
+/// What the surfaces of `tree` cover, from the corner of its root.
+pub(crate) fn bounds_of_tree(tree: &WlSurface) -> Rect {
+    let bounds = bbox_from_surface_tree(tree, (0, 0));
+    Rect {
+        x: f64::from(bounds.loc.x),
+        y: f64::from(bounds.loc.y),
+        w: f64::from(bounds.size.w),
+        h: f64::from(bounds.size.h),
+    }
+}
+
 /// Whether `surface` has a buffer: what a window shows, and maps at.
 pub(crate) fn has_buffer(surface: &WlSurface) -> bool {
     with_renderer_surface_state(surface, |state| state.buffer().is_some()).unwrap_or(false)

@@ -3,7 +3,7 @@
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
 use wayland_protocols::xdg::shell::client::xdg_positioner::{
-    Anchor as MenuAnchor, ConstraintAdjustment, Gravity,
+    Anchor as MenuAnchor, ConstraintAdjustment, Gravity, XdgPositioner,
 };
 use wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
 
@@ -11,6 +11,8 @@ use super::*;
 
 /// The size of the menus.
 const SIZE: (i32, i32) = (100, 200);
+/// What is done to a menu for it to fit, but in the story of one that does not.
+const FITS: ConstraintAdjustment = ConstraintAdjustment::SlideX.union(ConstraintAdjustment::FlipY);
 const NO_KEYBOARD: KeyboardInteractivity = KeyboardInteractivity::None;
 
 pub(super) struct Menu {
@@ -20,8 +22,19 @@ pub(super) struct Menu {
 }
 
 impl LayerClient {
-    /// Makes a menu that has no parent yet, below the middle of `of`, a rectangle of its parent to be.
-    fn make_menu(&self, (x, y, width, height): (i32, i32, i32, i32)) -> Menu {
+    /// Makes a menu that has no parent yet, below the middle of a rectangle of its parent to be, `adjustment`
+    /// saying what may be done for it to fit.
+    fn make_menu(&self, of: (i32, i32, i32, i32), adjustment: ConstraintAdjustment) -> Menu {
+        self.make_menu_that(of, adjustment, |_| ())
+    }
+
+    /// As [`LayerClient::make_menu`], its positioner asked `more`.
+    fn make_menu_that(
+        &self,
+        (x, y, width, height): (i32, i32, i32, i32),
+        adjustment: ConstraintAdjustment,
+        more: impl FnOnce(&XdgPositioner),
+    ) -> Menu {
         let handle = self.queue.handle();
         let shell = self.state.xdg_wm_base.as_ref().expect("xdg_wm_base");
         let positioner = shell.create_positioner(&handle, ());
@@ -29,8 +42,8 @@ impl LayerClient {
         positioner.set_anchor_rect(x, y, width, height);
         positioner.set_anchor(MenuAnchor::Bottom);
         positioner.set_gravity(Gravity::Bottom);
-        positioner
-            .set_constraint_adjustment(ConstraintAdjustment::SlideX | ConstraintAdjustment::FlipY);
+        positioner.set_constraint_adjustment(adjustment);
+        more(&positioner);
         let compositor = self.state.compositor.as_ref().expect("wl_compositor");
         let surface = compositor.create_surface(&handle, ());
         let role = shell.get_xdg_surface(&surface, &handle, ());
@@ -49,7 +62,7 @@ impl LayerClient {
         (index, of): (usize, (i32, i32, i32, i32)),
         grab: Option<u32>,
     ) -> Menu {
-        let menu = self.make_menu(of);
+        let menu = self.make_menu(of, FITS);
         let layer_surface = &self.state.surfaces[index].layer_surface;
         layer_surface.get_popup(&menu.popup);
         if let Some(serial) = grab {
@@ -84,13 +97,18 @@ impl LayerClient {
         grab: Option<u32>,
     ) -> Menu {
         let menu = self.ask_menu(of, grab);
+        self.show_asked(compositor, &menu);
+        menu
+    }
+
+    /// Shows `menu`, once its client is told where.
+    fn show_asked(&mut self, compositor: &mut Compositor, menu: &Menu) {
         self.roundtrip(compositor);
         let configured = self.state.window_serial.take();
-        self.draw(&menu, configured.expect("a configure"));
+        self.draw(menu, configured.expect("a configure"));
         self.roundtrip(compositor);
         settle(compositor);
         self.roundtrip(compositor);
-        menu
     }
 
     /// Presses and lets go the button at `at`: the serial of its press.
@@ -226,6 +244,70 @@ fn a_bar_that_moves_takes_its_menu_with_it() {
     assert_eq!(shell.state.shown, [true]);
 }
 
+/// A bar moves against the right edge of its output, its reactive menu open: the menu is told once where it fits
+/// there, and nothing more as the bar commits again without moving.
+#[test]
+fn a_bars_reactive_menu_is_placed_again_as_the_bar_moves() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let mut shell = LayerClient::connect(&mut compositor);
+    shell.bind_seat_devices(&mut compositor);
+    let bar = (Layer::Top, TOP_LEFT, (400, 40));
+    let bar = show_layer(&mut compositor, &mut shell, bar, NO_KEYBOARD, GREEN);
+    let menu = shell.make_menu_that((0, 0, 100, 40), FITS, XdgPositioner::set_reactive);
+    shell.state.surfaces[bar]
+        .layer_surface
+        .get_popup(&menu.popup);
+    menu.surface.commit();
+    shell.show_asked(&mut compositor, &menu);
+    assert_eq!(pixel_at(&mut compositor, output, 50, 100), MAGENTA);
+    assert_eq!(shell.state.window_serial, None);
+
+    let record = &shell.state.surfaces[bar];
+    record.layer_surface.set_margin(0, 0, 0, 1850);
+    record.surface.commit();
+    // From 1,850 to 1,950, but for the edge at 1,920: from 1,820.
+    shell.show_asked(&mut compositor, &menu);
+    assert_eq!(pixel_at(&mut compositor, output, 1821, 100), MAGENTA);
+    shell.state.surfaces[bar].surface.commit();
+    shell.roundtrip(&mut compositor);
+    settle(&mut compositor);
+    shell.roundtrip(&mut compositor);
+    assert_eq!(shell.state.window_serial, None);
+}
+
+/// The menu of a bar that goes past the edge of its output shows on the one beside, where the pointer finds
+/// it, and goes with the bar.
+#[test]
+fn a_bars_menu_past_the_edge_takes_the_pointer_on_the_output_beside() {
+    let (mut compositor, output) = agents_output(full_hd());
+    let beside = compositor.add_output(full_hd()).expect("the output fits");
+    let mut shell = LayerClient::connect(&mut compositor);
+    shell.bind_seat_devices(&mut compositor);
+    let bar = (Layer::Top, TOP_LEFT, (1920, 40));
+    let bar = show_layer(&mut compositor, &mut shell, bar, NO_KEYBOARD, GREEN);
+    let empty = pixel_at(&mut compositor, beside, 10, 100);
+    // Below (1880, 0), 40 wide: from 1850 to 1950, 30 of it past the edge.
+    let menu = shell.make_menu((1880, 0, 40, 40), ConstraintAdjustment::empty());
+    let layer_surface = &shell.state.surfaces[bar].layer_surface;
+    layer_surface.get_popup(&menu.popup);
+    menu.surface.commit();
+    shell.show_asked(&mut compositor, &menu);
+    assert_eq!(pixel_at(&mut compositor, output, 1919, 100), MAGENTA);
+    for (x, is_in) in [(29, true), (30, false)] {
+        let shown = pixel_at(&mut compositor, beside, x, 100);
+        assert_eq!(shown, if is_in { MAGENTA } else { empty }, "{x}");
+        move_to(&mut compositor, beside, (f64::from(x) + 0.5, 100.0));
+        shell.roundtrip(&mut compositor);
+        let under = shell.state.pointer_surface.as_ref();
+        assert_eq!(under == Some(&menu.surface), is_in, "{x}");
+    }
+
+    shell.state.surfaces[bar].layer_surface.destroy();
+    shell.roundtrip(&mut compositor);
+    settle(&mut compositor);
+    assert_eq!(pixel_at(&mut compositor, beside, 10, 100), empty);
+}
+
 /// A menu that its program closes, with the keyboard, gives it back to the window that had it.
 #[test]
 fn a_bars_menu_closed_by_its_program_gives_the_keyboard_back() {
@@ -353,7 +435,7 @@ fn a_menu_goes_with_the_layer_surface_it_is_on() {
     assert_eq!(pixel_at(&mut compositor, output, 50, 100), BLUE);
     assert_eq!(pixel_at(&mut compositor, output, 1570, 100), MAGENTA);
     // One that opens there meanwhile is dismissed at once.
-    let menu = shell.make_menu(button);
+    let menu = shell.make_menu(button, FITS);
     let layer_surface = &shell.state.surfaces[hidden].layer_surface;
     layer_surface.get_popup(&menu.popup);
     menu.surface.commit();
@@ -377,7 +459,7 @@ fn a_menu_goes_with_the_layer_surface_it_is_on() {
 fn a_popup_that_nothing_gives_a_parent_is_an_error() {
     let (mut compositor, _) = agents_output(full_hd());
     let mut shell = LayerClient::connect(&mut compositor);
-    let menu = shell.make_menu((0, 0, 1, 1));
+    let menu = shell.make_menu((0, 0, 1, 1), FITS);
     shell.roundtrip(&mut compositor);
     menu.surface.commit();
     let ended = shell.try_roundtrip(&mut compositor);

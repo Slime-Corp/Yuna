@@ -55,6 +55,7 @@ use crate::command::refusal;
 use crate::drawing::render;
 use crate::frame_record::{InputDevice, InputKind};
 use crate::output::OutputState;
+use crate::popups::OpenPopup;
 use crate::seat_events::on_layout;
 use crate::seat_protocol::Cursor;
 use crate::shell::Toplevel;
@@ -285,20 +286,22 @@ impl State {
                 hit(&surface, origin.into()).map(found)
             })
         };
-        let hit_popups_of = |layers: &[Layer]| {
-            let popups = self.popups_of_layers(output, layers);
+        let hit_popups = |popups: Vec<(Rect, &OpenPopup)>| {
             popups.into_iter().rev().find_map(|(at, popup)| {
                 let origin = Point::from((at.x, at.y)) + Point::from(popup.surface_corner());
                 hit(&popup.shown, origin).map(found)
             })
         };
+        let hit_popups_of = |layers: &[Layer]| hit_popups(self.popups_of_layers(output, layers));
         let menus = with_menus.then(|| self.x11_shown_menus(output));
-        let hit_lone_menu = || {
-            menus.iter().flat_map(|menus| &menus.lone).find_map(|lone| {
+        let hit_menu_over_windows = || {
+            let mut menus = menus.iter().flat_map(|menus| menus.over_windows());
+            let x11 = menus.find_map(|lone| {
                 let origin =
                     render::x11_menu_origin(&lone.surface, lone.corner, lone.x11_scale, output);
                 hit(&lone.surface, origin?).map(found)
-            })
+            });
+            x11.or_else(|| hit_popups(self.popups_from_beside(output)))
         };
         let hit_window = |drawn: &yuna_motion::Drawn| {
             let toplevel = self
@@ -355,7 +358,7 @@ impl State {
         };
         let frame = self.motion.frame(output.id, at);
         if self.layer_shell.is_empty() {
-            return hit_lone_menu().or_else(|| hit_windows(&frame.windows));
+            return hit_menu_over_windows().or_else(|| hit_windows(&frame.windows));
         }
         let stack = output.stack(&frame.windows);
         let hit_under_fullscreen =
@@ -364,7 +367,7 @@ impl State {
             |layers: &[Layer]| (!stack.covered).then(|| hit_popups_of(layers)).flatten();
         hit_popups_of(&[Layer::Overlay])
             .or_else(|| hit_layer(Layer::Overlay))
-            .or_else(hit_lone_menu)
+            .or_else(hit_menu_over_windows)
             .or_else(|| hit_windows(stack.over_top))
             .or_else(|| hit_popups_under_fullscreen(&[Layer::Top]))
             .or_else(|| hit_under_fullscreen(Layer::Top))

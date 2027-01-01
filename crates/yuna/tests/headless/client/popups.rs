@@ -37,6 +37,8 @@ pub struct Placement {
     pub adjustment: ConstraintAdjustment,
     /// Added to the place the rules give.
     pub offset: (i32, i32),
+    /// Whether it is placed again as what decides its place changes.
+    pub is_reactive: bool,
 }
 
 impl Placement {
@@ -50,6 +52,7 @@ impl Placement {
             gravity: Gravity::BottomRight,
             adjustment: ConstraintAdjustment::empty(),
             offset: (0, 0),
+            is_reactive: false,
         }
     }
 }
@@ -319,6 +322,9 @@ impl Client {
         positioner.set_gravity(placement.gravity);
         positioner.set_constraint_adjustment(placement.adjustment);
         positioner.set_offset(placement.offset.0, placement.offset.1);
+        if placement.is_reactive {
+            positioner.set_reactive();
+        }
         positioner
     }
 

@@ -595,7 +595,9 @@ impl State {
                 let of_the_lock = || self.session_lock.output_of(&root);
                 self.layer_shell.output_of(&root).or_else(of_the_lock)
             });
-        if let Some(output) = shown_on {
+        // A popup's shows on the outputs beside too.
+        let beside = self.outputs_beside_of(&yuna_wayland::ObjectId::from_raw(root.id()));
+        for output in shown_on.into_iter().chain(beside) {
             self.tree_leaves(output, surface);
             self.schedule_refresh_for_content(output, DrawCause::Commit(client_number(surface)));
         }
@@ -1050,6 +1052,8 @@ impl State {
                 }
             }
         }
+        // A bar may have moved.
+        self.popups_follow_layer_surfaces();
         errored
     }
 
