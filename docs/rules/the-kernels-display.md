@@ -33,7 +33,7 @@ itself, without libdrm ([the rule](independence.md#the-boundary)). What it asks 
 - **Two of the system's libraries are kept, libgbm and libudev** ([why](independence.md#the-boundary)), by bindings of Yuna's own. The C compiler checks the type of each
   function against the library's header as `references/kms` is built: one that differs does not compile. Of a buffer's handle, a union, only the size is: Mesa
   writes its number alone, the one half that is read. Refused: the crates that bind them, for 23 functions.
-- **They are loaded when a real screen is opened**, by `libloading`, not when Yuna starts: a Yuna without a screen, an agent's or CI's, holds neither and starts where they
+- **They are loaded when a real screen is opened (owner)**, by `libloading`, not when Yuna starts: a Yuna without a screen, an agent's or CI's, holds neither and starts where they
   are missing. One that is not found refuses the screen, and is named. Checked by `a_library_that_is_missing_is_named`.
 - **The buffers are made on the card's render node**, never on the display's file, which [outlives a crash](session.md) with whatever libgbm left in it. A card without one,
   VKMS, has its display device opened anew, by a file that gives the display up at once: the kernel gives it to whoever opens the device while nobody has it. They are black from the start: a card may give memory that holds what was there before.
