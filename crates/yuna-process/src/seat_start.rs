@@ -251,8 +251,8 @@ impl SeatStart {
         };
         // The pidfd must name the process Yuna started, never another one. Both name none once it was
         // reaped, which may come first: one that the kernel refuses the namespaces ends right after its
-        // hello. Yuna's own is read last, so that an end between the two reads is not taken for another
-        // process.
+        // hello. Yuna's own is read last, so that a reaping between the two reads is not taken for
+        // another process.
         let named = pid_of_pidfd(first.as_fd())?;
         let Some(known) = &mut self.first.0 else {
             return Err(protocol::malformed("its first process is not known"));

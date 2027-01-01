@@ -1379,6 +1379,14 @@ fn a_hello_with_another_processs_pidfd_is_refused() {
     assert!(error.to_string().contains("not of the process"), "{error}");
 }
 
+/// A pidfd that names no process is taken only from an init that was reaped itself.
+#[test]
+fn a_running_inits_hello_with_the_pidfd_of_a_process_reaped_is_refused() {
+    let (script, _) = fake_init("reaped-pidfd");
+    let error = start_script(&script).expect_err("refused");
+    assert!(error.to_string().contains("not of the process"), "{error}");
+}
+
 /// A slowed program's steps, sent unanswered, to an init that does not read them for a moment:
 /// once its socket is full, a step is dropped and said so, and the seat runs on.
 #[test]
@@ -1733,8 +1741,8 @@ fn a_kernel_that_refuses_a_user_namespace_gives_a_tree_seat_that_says_why() {
     a_refusal_gives_a_tree_seat("refused", &without_user_namespaces(), "unshare");
 }
 
-/// Yuna reaps every child as it ends, and a refused init ends at once: its hello may be read only then
-/// (issue #106).
+/// Yuna reaps every child as it ends, and a refused init ends at once: its hello may be read only after
+/// that (issue #106).
 #[test]
 fn a_refused_init_reaped_before_its_hello_is_read_gives_a_tree_seat_too() {
     a_refusal_gives_a_tree_seat("refused-reaped", &without_user_namespaces(), "unshare");
@@ -1790,6 +1798,7 @@ fn helper() {
         "fake-init oversized" => helper_fake_init(FakeInit::Oversized),
         "fake-init malformed-with-child" => helper_fake_init(FakeInit::MalformedWithChild),
         "fake-init foreign-pidfd" => helper_fake_init(FakeInit::ForeignPidfd),
+        "fake-init reaped-pidfd" => helper_fake_init(FakeInit::ReapedPidfd),
         "fake-init report-then-malformed" => helper_fake_init(FakeInit::ReportThenMalformed),
         "fake-init deaf" => helper_fake_init(FakeInit::Deaf),
         other => panic!("no helper role {other}"),
@@ -1911,6 +1920,8 @@ enum FakeInit {
     MalformedWithChild,
     /// Its hello carries the pidfd of a child of its, not its own.
     ForeignPidfd,
+    /// Its hello carries the pidfd of a child of its that it reaped, while it runs on itself.
+    ReapedPidfd,
     /// Unasked, it reports a program's tree ended, then sends a message of an unknown tag, and
     /// exits.
     ReportThenMalformed,
@@ -1944,6 +1955,11 @@ fn helper_fake_init(kind: FakeInit) -> Option<Seat> {
         }
         // Never waited for: Yuna kills this fake init, and the test its child, by its pidfd.
         std::mem::forget(child);
+    }
+    if kind == FakeInit::ReapedPidfd {
+        let mut child = Command::new("true").spawn().expect("its child");
+        hello_pidfd = pidfd(child.id().cast_signed()).expect("its child's pidfd");
+        child.wait().expect("its child reaped");
     }
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = SendAncillaryBuffer::new(&mut space);
