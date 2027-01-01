@@ -109,9 +109,9 @@ pub const HIDDEN_RECTS: usize = 64;
 /// behind, as when a view latched while another drew.
 pub const UPLOAD_HISTORY: usize = 8;
 
-/// The colour descriptions of one scene at most, interned in one table
+/// The colour descriptions of one scene at most, each with a way its videos are coded, interned in one table
 /// ([ADR-0186](../../../docs/adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)).
-/// A node whose description would be the next is inert: never drawn in another's colours.
+/// A node whose pair would be the next is inert: never drawn in another's colours.
 ///
 /// A desktop shows a handful (sRGB, an HDR video, a game's scRGB); 256 leaves room for clients
 /// that each make their own, and keeps an index in one byte.

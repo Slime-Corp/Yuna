@@ -31,6 +31,7 @@ use wayland_server::Resource;
 use wayland_server::backend::ObjectId;
 use wayland_server::protocol::wl_buffer::WlBuffer;
 use wayland_server::protocol::wl_surface::WlSurface;
+use yuna_colour::video::VideoCoding;
 use yuna_motion::Drawn;
 use yuna_scene::{BufferSize, NewBuffer, Owner, Placement};
 use yuna_types::{
@@ -43,11 +44,12 @@ use super::copies::{Copies, SharedMemory, ShownDmabuf};
 use super::picture::{
     Bounds, GroupKey, Picture, Place, ShownGroup, ShownSurface, popup_place, whole_of,
 };
-use crate::dmabuf::{plane_bytes, shows_nothing};
+use crate::dmabuf::{is_video, plane_bytes, shows_nothing};
 use crate::drawing::named_cursors::NamedShown;
 use crate::drawing::render;
 use crate::explicit_sync::{ExplicitSync, Release};
 use crate::output::OutputState;
+use crate::popups::Popup;
 use crate::state::{State, client_number};
 use crate::xwayland::ShownMenus;
 
@@ -61,6 +63,8 @@ pub(super) struct Reader {
     device: DeviceId,
     /// Each surface read and not destroyed.
     surfaces: HashMap<ObjectId, ReadSurface>,
+    /// What the client of a surface says of its videos' coding, where it says something.
+    codings: HashMap<ObjectId, VideoCoding>,
     /// Each dmabuf read and not destroyed: it keeps its name for its life, so that the surfaces
     /// that show one share its import.
     dmabufs: HashMap<ObjectId, ReadBuffer>,
@@ -107,12 +111,15 @@ struct ReadBuffer {
     alpha: bool,
     /// Its format, for shared memory.
     shm_format: Option<DrmFourcc>,
+    is_video: bool,
 }
 
 /// A surface's content at this frame.
 struct ReadContent {
     id: SurfaceId,
     buffer: ReadBuffer,
+    /// What its client says of its video's coding; nothing for another picture.
+    coding: VideoCoding,
     generation: u64,
     damaged_since: u64,
     damage: std::ops::Range<usize>,
@@ -124,6 +131,7 @@ impl Reader {
             longest_side,
             device,
             surfaces: HashMap::new(),
+            codings: HashMap::new(),
             dmabufs: HashMap::new(),
             copies: Copies::default(),
             named: None,
@@ -140,10 +148,21 @@ impl Reader {
         self.surfaces
             .keys()
             .chain(self.dmabufs.keys())
+            .chain(self.codings.keys())
             .all(is_alive)
     }
 
+    /// The client of `surface` says `coding` of the videos that it shows, from now on.
+    pub(super) fn surface_coded(&mut self, surface: &WlSurface, coding: VideoCoding) {
+        if coding == VideoCoding::default() {
+            self.codings.remove(&surface.id());
+        } else {
+            self.codings.insert(surface.id(), coding);
+        }
+    }
+
     pub(super) fn surface_destroyed(&mut self, surface: &WlSurface) {
+        self.codings.remove(&surface.id());
         if let Some(read) = self.surfaces.remove(&surface.id()) {
             self.ended.extend(read.shared.map(|shared| shared.new.id));
         }
@@ -224,11 +243,30 @@ impl Reader {
         }
         self.read_windows(state, output, stack.under_top, menus, picture, surfaces);
         if !stack.covered {
+            // Over the windows: the menu of a wallpaper's icon would open where nobody sees it.
+            let under = [Layer::Background, Layer::Bottom];
+            self.read_popups_of(state, output, &under, picture, surfaces);
             self.read_layers(state, output, Layer::Top, picture, surfaces);
+            self.read_popups_of(state, output, &[Layer::Top], picture, surfaces);
         }
         self.read_windows(state, output, stack.over_top, menus, picture, surfaces);
         self.read_lone_menus(output, menus, picture, surfaces);
         self.read_layers(state, output, Layer::Overlay, picture, surfaces);
+        self.read_popups_of(state, output, &[Layer::Overlay], picture, surfaces);
+    }
+
+    /// Reads the popups of the layer surfaces on `output` in `layers`, back to front.
+    fn read_popups_of(
+        &mut self,
+        state: &State,
+        output: &OutputState,
+        layers: &[Layer],
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        for (root, popup) in state.popups_of_layers(output, layers) {
+            self.read_popup(popup, (root, 1.0), output, picture, surfaces);
+        }
     }
 
     /// Reads the layer surfaces on `output` in `layer`, back to front.
@@ -328,16 +366,28 @@ impl Reader {
                 .popups
                 .of(&yuna_wayland::ObjectId::from_raw(root.id()))
             {
-                let start = picture.surfaces.len();
-                let surface = &popup.shown;
-                let bounds = self.read_tree(surface, picture, surfaces);
-                let placed = (popup.at, popup.geometry);
-                let corner = render::popup_surface_corner(drawn.rect, placed, output);
-                let (place, at) = popup_place((corner.x, corner.y), bounds, output.mode.scale());
-                move_by(picture, start, at);
-                self.push_popup(picture, start, surface, place, opacity);
+                self.read_popup(popup, (drawn.rect, opacity), output, picture, surfaces);
             }
         }
+    }
+
+    /// Reads `popup`, whose root has the rectangle `rect`, at `opacity`.
+    fn read_popup(
+        &mut self,
+        popup: &Popup<WlSurface>,
+        (rect, opacity): (Rect, f32),
+        output: &OutputState,
+        picture: &mut Picture,
+        surfaces: &mut Vec<WlSurface>,
+    ) {
+        let start = picture.surfaces.len();
+        let surface = &popup.shown;
+        let bounds = self.read_tree(surface, picture, surfaces);
+        let placed = (popup.at, popup.geometry);
+        let corner = render::popup_surface_corner(rect, placed, output);
+        let (place, at) = popup_place((corner.x, corner.y), bounds, output.mode.scale());
+        move_by(picture, start, at);
+        self.push_popup(picture, start, surface, place, opacity);
     }
 
     /// Reads a cursor or a drag's icon, `surface`, whose top-left corner is on the output's pixel
@@ -420,6 +470,7 @@ impl Reader {
             transform: Transform::Normal,
             opaque: nothing,
             buffer: read.buffer,
+            coding: VideoCoding::default(),
             generation: read.generation,
             damaged_since: read.generation,
             damage: picture.damage.len()..picture.damage.len(),
@@ -589,6 +640,7 @@ impl Reader {
             transform: onto_surface(data.buffer_transform()),
             opaque: opaque..picture.opaque.len(),
             buffer: content.buffer.new,
+            coding: content.coding,
             generation: content.generation,
             damaged_since: content.damaged_since,
             damage: content.damage,
@@ -637,6 +689,7 @@ impl Reader {
                 transform: Transform::Normal,
                 opaque: opaque..picture.opaque.len(),
                 buffer: content.buffer.new,
+                coding: content.coding,
                 generation: content.generation,
                 damaged_since: content.damaged_since,
                 damage: content.damage,
@@ -678,6 +731,10 @@ impl Reader {
                 let shared = read.shared;
                 self.read_buffer(surface, held, shared)?
             }
+        };
+        let coding = match buffer.is_video {
+            true => self.codings.get(&surface.id()).copied(),
+            false => None,
         };
         if buffer.shm_format.is_none() {
             let device = self.device;
@@ -725,6 +782,7 @@ impl Reader {
         Some(ReadContent {
             id: read.id,
             buffer,
+            coding: coding.unwrap_or_default(),
             generation: read.generation,
             damaged_since,
             damage: damage..picture.damage.len(),
@@ -771,6 +829,7 @@ impl Reader {
                     },
                     alpha: buffer_has_alpha(held).unwrap_or(true),
                     shm_format: format,
+                    is_video: is_video(held),
                 }
             }
         };

@@ -4,6 +4,9 @@
 //! [`Popups`] keeps those that are open (`popups/tree.rs`), each with its place from its window's
 //! geometry. Popups are not windows of the layout: they get no `WindowId` and never change it.
 //!
+//! What is said of a popup's window below holds for its layer surface, when it opens from a bar or a
+//! wallpaper (`get_popup`): the popup is that surface's, within its output.
+//!
 //! A popup is placed at its initial commit and when it asks to be placed again (`reposition`): the
 //! positioner's rules, then its constraint adjustments against the output its window is shown
 //! on (`popups/place.rs`). That commit gets its configure; its first buffer shows it. Its commits arm its
@@ -15,8 +18,9 @@
 //! ([the rules](../../../docs/rules/seat.md#popups)): Yuna tells them the popup, its parent and its
 //! window, and when one goes, and dismisses those that they dismiss. A grab that they refuse is
 //! answered by dismissing the popup, as xdg-shell allows, but on a popup that has none of its own,
-//! which is its client's error. While a layer surface holds the keyboard, none is given: the grab
-//! would take it. A popup dismissed already takes none.
+//! which is its client's error. While a layer surface holds the keyboard, none but its own popups are
+//! given one: the grab would take it. A popup of a layer surface that has no keyboard, a bar's, takes it from
+//! where it is. A popup dismissed already takes none.
 //!
 //! A popup is dismissed (`popup_done`) when its window unmaps or goes, and at once when it opens on a
 //! window that is not mapped or has [`MAX_POPUPS_PER_WINDOW`] popups, on a parent popup already
@@ -32,7 +36,8 @@ use smithay::wayland::compositor::get_role;
 use wayland_server::Resource;
 use wayland_server::protocol::wl_surface::WlSurface;
 use yuna_seat::PopupRefusal;
-use yuna_types::{OutputId, SurfaceId, WindowId};
+use yuna_types::{OutputId, Rect, SurfaceId, WindowId};
+use yuna_wayland::layer_shell::Layer;
 use yuna_wayland::xdg_shell::POPUP_ROLE;
 use yuna_wayland::{Display, ObjectId};
 
@@ -40,6 +45,7 @@ pub(crate) use self::place::{Adjustments, Along, Place, Positioner, Side, Span};
 use self::tree::Refused;
 pub(crate) use self::tree::{Popup, Popups};
 
+use crate::output::OutputState;
 use crate::seats::SeatData;
 use crate::shell::{Toplevel, has_buffer, id_of};
 use crate::state::State;
@@ -71,7 +77,6 @@ impl State {
     fn try_open_popup(&mut self, popup: &WlSurface) -> Result<(), &'static str> {
         let surface = id_of(popup);
         let parent = self.xdg_shell.popup_parent(&surface);
-        // A layer surface's popup has none yet (M2.13).
         let parent = parent
             .and_then(|parent| self.wl_surface_of(parent))
             .ok_or("it has no parent")?;
@@ -167,7 +172,7 @@ impl State {
     fn dismiss_popup(&mut self, surface: &ObjectId) {
         if let Some(root) = self.popups.root_of(surface).cloned() {
             let closed = self.popups.close(surface);
-            self.popups_closed(&root, &closed, &closed);
+            self.popups_closed(self.output_of_root(&root), &closed, &closed);
         }
     }
 
@@ -177,37 +182,58 @@ impl State {
         if let Some(root) = self.popups.root_of(surface).cloned() {
             let closed = self.popups.close(surface);
             let on_it = closed.split_last().map_or(&[][..], |(_, on_it)| on_it);
-            self.popups_closed(&root, &closed, on_it);
+            self.popups_closed(self.output_of_root(&root), &closed, on_it);
         }
     }
 
-    /// Dismisses every popup of the toplevel whose surface is `root`, which unmaps or goes,
-    /// and ends the grabs they held.
-    pub(crate) fn dismiss_popups_of(&mut self, root: &WlSurface) {
-        let root = id_of(root);
-        let closed = self.popups.close_all(&root);
-        self.popups_closed(&root, &closed, &closed);
+    /// Dismisses every popup of the window or the layer surface `root`, which unmaps or goes, and ends the
+    /// grabs they held. They leave `output`, unless they did.
+    pub(crate) fn dismiss_popups_of(&mut self, root: &ObjectId, output: Option<OutputId>) {
+        let closed = self.popups.close_all(root);
+        self.popups_closed(output, &closed, &closed);
     }
 
-    /// The popups `closed` of `root`, the topmost first, are open no more: those of `dismissed` are
-    /// told so, none shows on an output nor has a grab, and their window's output draws again without
-    /// them.
+    /// Dismisses the popups of the layer surfaces that a fullscreen window hides: nobody sees them, and
+    /// one may have the keyboard.
+    pub(crate) fn dismiss_popups_under_fullscreen(&mut self) {
+        let is_hidden = |root: &&ObjectId| {
+            let layers = &self.layer_shell;
+            layers.is_layer_surface(root) && layers.shown_at(root).is_none()
+        };
+        let hidden = self.popups.roots().filter(is_hidden).cloned();
+        for root in hidden.collect::<Vec<_>>() {
+            let output = self.output_of_root(&root);
+            self.dismiss_popups_of(&root, output);
+        }
+    }
+
+    /// The output that the window or the layer surface `root` is on.
+    fn output_of_root(&self, root: &ObjectId) -> Option<OutputId> {
+        match root.raw().and_then(|root| self.toplevels.get(root)) {
+            Some(toplevel) => toplevel.shown_on,
+            None => self.layer_shell.output_of(root),
+        }
+    }
+
+    /// The popups `closed`, the topmost first, which showed on `output`, are open no more: those of
+    /// `dismissed` are told so, none shows there nor has a grab, and it draws again without them.
     fn popups_closed(
         &mut self,
-        root: &ObjectId,
+        output: Option<OutputId>,
         closed: &[Popup<WlSurface>],
         dismissed: &[Popup<WlSurface>],
     ) {
         for popup in dismissed {
             self.tell_popup_done(&id_of(&popup.shown));
         }
-        let toplevel = root.raw().and_then(|root| self.toplevels.get(root));
-        if let Some(output) = toplevel.and_then(|toplevel| toplevel.shown_on) {
+        if let Some(output) = output {
             for popup in closed {
                 self.tree_leaves(output, &popup.shown);
             }
-            // A popup gone is something new to draw.
-            self.schedule_refresh_for_content(output, crate::rest::DrawCause::Popups);
+            // A popup gone is something new to draw, but under the session's lock, where none shows.
+            if !self.is_locked() {
+                self.schedule_refresh_for_content(output, crate::rest::DrawCause::Popups);
+            }
         }
         // The lowest first: its grab ends those of the popups on it, and the keyboard goes back once.
         for popup in closed.iter().rev() {
@@ -229,7 +255,8 @@ impl State {
             tracing::debug!("a grab asked by a popup dismissed already is refused");
             return;
         };
-        if self.layer_shell_keyboard_focus().is_some() {
+        let focus = self.layer_shell_keyboard_focus();
+        if focus.is_some_and(|focus| focus != root) {
             tracing::debug!("a popup grab is refused: a layer surface holds the keyboard");
             self.dismiss_popup(&surface);
             return;
@@ -238,7 +265,8 @@ impl State {
         let parent = parent.and_then(|parent| self.wl_surface_of(parent));
         let asked = parent.and_then(|parent| {
             let surfaces = (popup, &parent, &root);
-            self.ask_popup_grab(surfaces, serial.into())
+            let borrows_keyboard = !self.toplevels.contains_key(&root.id());
+            self.ask_popup_grab(surfaces, borrows_keyboard, serial.into())
         });
         match asked {
             Some(Ok(())) => {}
@@ -269,25 +297,26 @@ impl State {
         self.look_again();
     }
 
-    /// Where the popup `popup` of the toplevel whose surface is `root` goes, in the window geometry of its
-    /// parent, whose surface is `parent`: by its positioner, kept within the output its window is
-    /// shown on as its constraint adjustments allow. None when it cannot be placed: nonsense values, no
-    /// mapped window, or a parent popup that is closed.
+    /// Where the popup `popup` of `root`, a window or a layer surface, goes, in the window geometry of its
+    /// parent, whose surface is `parent`: by its positioner, kept within the output its root is
+    /// shown on as its constraint adjustments allow. None when it cannot be placed: nonsense values, a
+    /// root that is not shown, or a parent popup that is closed.
     fn place_popup(&self, root: &WlSurface, parent: &ObjectId, popup: &ObjectId) -> Option<Place> {
         let positioner = self.xdg_shell.popup_positioner(popup)?;
         if !positioner.is_sane() {
             return None;
         }
-        let toplevel = self.toplevels.get(&root.id())?;
-        let window = toplevel.window?;
+        // A window shown on no output has nothing to keep its popups within.
+        let mut area = match self.toplevels.get(&root.id()) {
+            Some(toplevel) => self.window_output_area(toplevel.window?, toplevel.shown_on),
+            None => Some(self.layer_output_area(&id_of(root))?),
+        };
         // Where the parent's window geometry is, from the toplevel's.
         let (x, y) = if *parent == id_of(root) {
             (0, 0)
         } else {
             self.popups.get(parent)?.at
         };
-        // A window shown on no output has nothing to keep its popups within.
-        let mut area = self.window_output_area(window, toplevel.shown_on);
         if let Some(area) = &mut area {
             area.x.at = area.x.at.saturating_sub(x);
             area.y.at = area.y.at.saturating_sub(y);
@@ -311,12 +340,51 @@ impl State {
         })
     }
 
-    /// The surface of the window whose popup has the surface `popup`; none if it is no open popup.
+    /// The output that shows the layer surface `root`, from its corner, in logical units; none while it is
+    /// not shown.
+    fn layer_output_area(&self, root: &ObjectId) -> Option<Place> {
+        let (output, (x, y)) = self.layer_shell.shown_at(root)?;
+        let output = self.outputs[self.output_index(output)?].rect;
+        Some(Place {
+            x: Span::new(x.saturating_neg(), output.w.round() as i32),
+            y: Span::new(y.saturating_neg(), output.h.round() as i32),
+        })
+    }
+
+    /// The popups of the layer surfaces of `layers` on `output`, back to front, each with where its layer
+    /// surface has its corner, as a window has its rectangle.
+    pub(crate) fn popups_of_layers(
+        &self,
+        output: &OutputState,
+        layers: &[Layer],
+    ) -> Vec<(Rect, &Popup<WlSurface>)> {
+        if self.popups.is_empty() {
+            return Vec::new();
+        }
+        let layers = layers.iter();
+        let mapped = layers.flat_map(|layer| self.layer_shell.mapped_on(output.id, *layer));
+        let popups = mapped.flat_map(|root| {
+            let (x, y) = root.position;
+            let corner = Rect {
+                x: output.rect.x + f64::from(x),
+                y: output.rect.y + f64::from(y),
+                w: 0.0,
+                h: 0.0,
+            };
+            let popups = self.popups.of(root.surface).iter();
+            popups.map(move |popup| (corner, popup))
+        });
+        popups.collect()
+    }
+
+    /// The surface of the window or the layer surface whose popup has the surface `popup`; none if it is no
+    /// open popup.
     pub(crate) fn root_of_popup(&self, popup: &WlSurface) -> Option<WlSurface> {
         self.wl_surface_of(self.popups.root_of(&id_of(popup))?)
     }
 
-    /// The surface of the window that the tree of `root` is part of: itself, but for a popup.
+    /// The surface of the window, or of the layer surface, that the tree of `root` is part of: itself, but
+    /// for a popup.
     pub(crate) fn window_of_tree(&self, root: &WlSurface) -> WlSurface {
         self.root_of_popup(root).unwrap_or_else(|| root.clone())
     }
@@ -335,7 +403,7 @@ impl State {
     }
 
     /// Checks Yuna's popups and the keyboard they take, for tests. The popups' own indexes agree
-    /// (`popups/tree.rs`); each is on a mapped window, its surface and its `xdg_popup` alive. Each popup
+    /// (`popups/tree.rs`); each is on a mapped window or layer surface, its surface and its `xdg_popup` alive. Each popup
     /// that has a grab is open. The keyboard is on a live surface or on none, or, while an arrangement
     /// is pending, on a surface gone since the last one: that arrangement moves it. Says which rule is
     /// broken.
@@ -343,8 +411,11 @@ impl State {
         self.popups.check()?;
         for root in self.popups.roots() {
             let window = root.raw().and_then(|root| self.toplevels.get(root));
-            if window.is_none_or(|toplevel| toplevel.window.is_none()) {
-                return Err(format!("popups are open on {root:?}, no mapped window"));
+            let is_mapped = window.is_some_and(|toplevel| toplevel.window.is_some());
+            if !is_mapped && self.layer_shell.shown_at(root).is_none() {
+                return Err(format!(
+                    "popups are open on {root:?}, no mapped window nor layer surface"
+                ));
             }
             for popup in self.popups.of(root) {
                 let surface = &popup.shown;

@@ -114,6 +114,10 @@ impl<T> Popups<T> {
         Ok(())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.of_root.is_empty()
+    }
+
     /// The root of the popup of `surface`; none if it is no open popup.
     pub(crate) fn root_of(&self, surface: &ObjectId) -> Option<&ObjectId> {
         self.roots.get(surface)
@@ -122,7 +126,7 @@ impl<T> Popups<T> {
     /// The popups of `root`, back to front.
     pub(crate) fn of(&self, root: &ObjectId) -> &[Popup<T>] {
         // Nearly always: a frame that shows no menu looks nothing up.
-        if self.of_root.is_empty() {
+        if self.is_empty() {
             return &[];
         }
         self.of_root.get(root).map_or(&[], Vec::as_slice)

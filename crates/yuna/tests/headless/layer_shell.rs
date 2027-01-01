@@ -3,6 +3,8 @@
 //! pointer hit-testing and input regions, output resize and removal, and protocol errors that end
 //! only the offending client.
 
+mod popups;
+
 use std::os::fd::AsFd;
 use std::time::Duration;
 
@@ -64,6 +66,8 @@ struct LayerClientState {
     pointer_surface: Option<wl_surface::WlSurface>,
     pointer_buttons: Vec<(u32, bool)>,
     popup_done_count: u32,
+    /// The place and the size of each `xdg_popup.configure`.
+    popup_configures: Vec<(i32, i32, i32, i32)>,
     /// The serial of the last button pressed or let go, and of the last `xdg_surface.configure`.
     button_serial: u32,
     window_serial: Option<u32>,
@@ -307,8 +311,15 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for LayerClientState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if matches!(event, xdg_popup::Event::PopupDone) {
-            state.popup_done_count += 1;
+        match event {
+            xdg_popup::Event::Configure {
+                x,
+                y,
+                width,
+                height,
+            } => state.popup_configures.push((x, y, width, height)),
+            xdg_popup::Event::PopupDone => state.popup_done_count += 1,
+            _ => {}
         }
     }
 }
@@ -318,6 +329,8 @@ struct LayerClient {
     connection: Connection,
     queue: EventQueue<LayerClientState>,
     state: LayerClientState,
+    /// The menu that the random steps opened last.
+    menu: Option<popups::Menu>,
     _socket: std::os::unix::net::UnixStream,
 }
 
@@ -333,6 +346,7 @@ impl LayerClient {
             connection,
             queue,
             state: LayerClientState::default(),
+            menu: None,
             _socket: keep,
         };
         this.roundtrip(compositor);
@@ -442,6 +456,13 @@ impl LayerClient {
     }
 
     fn attach_undamaged(&self, index: usize, width: i32, height: i32, colour: u32) {
+        let buffer = self.buffer(width, height, colour);
+        self.state.surfaces[index]
+            .surface
+            .attach(Some(&buffer), 0, 0);
+    }
+
+    fn buffer(&self, width: i32, height: i32, colour: u32) -> wl_buffer::WlBuffer {
         let qh = self.queue.handle();
         let stride = width * 4;
         let byte_len = (stride * height) as usize;
@@ -455,10 +476,8 @@ impl LayerClient {
         );
         let buffer =
             pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, &qh, ());
-        self.state.surfaces[index]
-            .surface
-            .attach(Some(&buffer), 0, 0);
         pool.destroy();
+        buffer
     }
 
     fn ack_last(&self, index: usize) -> (u32, u32) {
@@ -892,7 +911,7 @@ fn keyboard_interactivity_and_pointer_hit_testing() {
 }
 
 /// Story 4: output resize reconfigures anchored layer surfaces; output removal sends `closed`;
-/// `get_popup` dismisses cleanly until M2.13.
+/// the popup it had is dismissed.
 #[test]
 fn output_resize_output_removal_and_popup_dismissal() {
     let mut compositor = agents_compositor();
@@ -931,7 +950,6 @@ fn output_resize_output_removal_and_popup_dismissal() {
         .expect("reconfigured");
     assert_eq!((last.1, last.2), (1600, 40));
 
-    // Requesting a popup on the layer surface dismisses it cleanly (popups come in M2.13).
     let qh = lc.queue.handle();
     let wm_base = lc.state.xdg_wm_base.as_ref().expect("xdg_wm_base");
     let pos = wm_base.create_positioner(&qh, ());
@@ -946,14 +964,17 @@ fn output_resize_output_removal_and_popup_dismissal() {
     let popup_xdg = wm_base.get_xdg_surface(&popup_wl, &qh, ());
     let popup = popup_xdg.get_popup(None, &pos, &qh, ());
     lc.state.surfaces[bar].layer_surface.get_popup(&popup);
+    popup_wl.commit();
     lc.roundtrip(&mut compositor);
-    assert_eq!(lc.state.popup_done_count, 1);
+    assert_eq!(lc.state.popup_configures.len(), 1);
+    assert_eq!(lc.state.popup_done_count, 0);
 
     // Removing output B sends `closed` to the bar on output B.
     let _ = out_a;
     compositor.remove_output(out_b).expect("remove_output");
     lc.roundtrip(&mut compositor);
     assert!(lc.state.surfaces[bar].closed);
+    assert_eq!(lc.state.popup_done_count, 1);
 }
 
 /// Story 5: every layer-shell protocol error ends only the offending client; a healthy client
@@ -1213,6 +1234,8 @@ enum Step {
     Draw { size: (i32, i32), damaged: bool },
     Unmap,
     Commit,
+    Menu { grabs: bool },
+    DrawMenu,
     Destroy { with_surface: bool },
     Disconnect,
     Click(f64, f64),
@@ -1253,6 +1276,8 @@ fn random_step() -> impl Strategy<Value = Step> {
             .prop_map(|(size, damaged)| Step::Draw { size, damaged }),
         1 => Just(Step::Unmap),
         8 => Just(Step::Commit),
+        3 => any::<bool>().prop_map(|grabs| Step::Menu { grabs }),
+        3 => Just(Step::DrawMenu),
         1 => any::<bool>().prop_map(|with_surface| Step::Destroy { with_surface }),
         1 => Just(Step::Disconnect),
         2 => (0.0..720.0, 0.0..400.0).prop_map(|(x, y)| Step::Click(x, y)),
@@ -1319,6 +1344,12 @@ fn send_step(client: &mut LayerClient, which: usize, step: &Step) {
             record.surface.commit();
         }
         Step::Commit => record.surface.commit(),
+        Step::Menu { grabs } => {
+            let press = client.state.button_serial;
+            let of = (index, (0, 0, 40, 10));
+            client.menu = Some(client.ask_menu(of, grabs.then_some(press)));
+        }
+        Step::DrawMenu => client.draw_menu(),
         Step::Destroy { with_surface } => {
             layer_surface.destroy();
             if with_surface {
@@ -1386,6 +1417,7 @@ fn run_random_steps(steps: &[(usize, Step)]) {
             .layout()
             .check_invariants()
             .expect("the layout holds");
+        compositor.check_popups_and_keyboard().expect("they agree");
     }
     drop(client);
     app.roundtrip(&mut compositor);

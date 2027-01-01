@@ -26,6 +26,7 @@ use crate::nodes::{
     damage_box, new_node, new_surface,
 };
 use crate::snapshots::Snapshot;
+use crate::tables::Meaning;
 use crate::{
     Batch, Bound, Effects, GROUP_DEPTH, Inert, NodeId, OPAQUE_RECTS, Owner, Refusal, Scene,
 };
@@ -260,6 +261,7 @@ impl Scene {
             Op::Description { .. } => {
                 self.check_kind(index, node, &[KindTag::Surface, KindTag::Fill])?;
             }
+            Op::VideoCoding { .. } => self.check_kind(index, node, &[KindTag::Surface])?,
             Op::Colour { colour, .. } => {
                 self.check_kind(index, node, &[KindTag::Fill])?;
                 let channels = [colour.red, colour.green, colour.blue];
@@ -541,7 +543,14 @@ impl Scene {
             }
             Op::Description { description, .. } => {
                 let description = description.and_then(|index| batch.descriptions.get(index));
-                self.set_description(slot, description, effects);
+                self.set_meaning(
+                    slot,
+                    |meaning| meaning.description = description.cloned(),
+                    effects,
+                );
+            }
+            Op::VideoCoding { coding, .. } => {
+                self.set_meaning(slot, |meaning| meaning.coding = coding, effects);
             }
             Op::Colour { colour, .. } => self.with_node(slot, |node| {
                 if let Kind::Fill(fill) = &mut node.kind {
@@ -1203,26 +1212,25 @@ impl Scene {
         drawing.opaque.drain(..old);
     }
 
-    fn set_description(
-        &mut self,
-        slot: u32,
-        description: Option<&yuna_colour::description::Description>,
-        effects: &mut Effects,
-    ) {
+    /// Gives the node at `slot` what its colours mean now, with `change` made to it.
+    fn set_meaning(&mut self, slot: u32, change: impl FnOnce(&mut Meaning), effects: &mut Effects) {
         let old = self
             .nodes
             .at_mut(slot)
             .and_then(|node| node.kind.drawing_mut())
             .and_then(|drawing| drawing.description.take());
-        // The old one goes first, so that a node that changes the table's only description for a
+        let held = old.and_then(|index| self.descriptions.meaning(index));
+        let mut meaning = held.cloned().unwrap_or_default();
+        change(&mut meaning);
+        // The old one goes first, so that a node that changes the table's only meaning for a
         // new one fits in a full table.
         if let Some(index) = old {
             self.descriptions.release(index);
         }
-        let Some(description) = description else {
+        if meaning == Meaning::default() {
             return;
-        };
-        match self.descriptions.intern(description) {
+        }
+        match self.descriptions.intern(meaning) {
             Some(index) => {
                 if let Some(drawing) = self
                     .nodes

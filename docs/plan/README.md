@@ -11,13 +11,12 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d to M2.12f, on 2026-12-30; M2.26 to M2.28, on 2026-12-31.
+1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d to M2.12f, on 2026-12-30; M2.26 to M2.28, on 2026-12-31; M2.15, the other protocols, on 2027-01-01.
 2. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
-3. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-4. M2.22, the outputs, M2.23, [the core](../rules/core.md), and M2.24, the event loop, done on 2026-12-30.
-5. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
+3. M2.22, the outputs, M2.23, [the core](../rules/core.md), and M2.24, the event loop, done on 2026-12-30.
+4. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
-6. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
+5. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
 
 M2.11, uwui hosted, is at Stage 2c ([ADR-0230](../adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 
@@ -57,12 +56,13 @@ reverted. New code meets [ADR-0082](../adr/0082-the-requirements-of-stage-2s-cor
 first commit. Each Smithay behaviour that the [debt](../debt.md) lists becomes a test in the milestone that replaces its module. A
 new dependency is put to the owner at its milestone's start.
 
-## The real screen waits for 2a's gate
+## The real screen, but for M2.31, waits for 2a's gate
 
 [ADR-0139](../adr/0139-stage-2-in-three-gated-parts-2as-path-revised.md) stands. A second track, writing `yuna-kms`
 beside 2a, was weighed and refused: what it plugs into does not exist before M2.22, it shares files with the
 milestones under way, and it would serve nothing before the core and the seat. M2.22 has made that contract; the two other reasons stand until the core
-and the seat are done. Three milestones of 2b that touch neither begin before ([below](#the-order-of-stage-2b)).
+and the seat are done. Both are since 2026-12-30: on 2027-01-01 the owner let M2.31, whose code is nearly all in a crate of its own, begin beside 2a.
+Three other milestones of 2b do so too ([below](#the-order-of-stage-2b)).
 
 ## The order of Stage 2b
 
@@ -72,8 +72,8 @@ Chosen by the owner on 2026-12-31, at a framing session that built nothing. Rule
 
 | When | Milestones |
 |---|---|
-| Beside 2a, one at a time, as a session of 2a ends (owner) | M2.30, [the test machine](../rules/test-machine.md), done on 2026-12-31; M2.34, [the configuration](../rules/configuration.md), done on 2026-12-31; [M2.29, the agents' server on uwui's D-Bus](m2.29-the-agents-server-on-uwuis-d-bus.md), whose week of trial starts once the event loop's is over |
-| After 2a's gate, two tracks | [M2.31, the kernel's display](m2.31-the-kernels-display.md), then [M2.36, the frames](m2.36-frames-on-a-real-screen.md) on the played kernel; beside them [M2.32, the session and the keeper](m2.32-the-session-and-the-keeper.md), then [M2.33, the input](m2.33-the-owners-input.md) |
+| Beside 2a, one at a time, but for M2.31, as a session of 2a ends (owner) | M2.30, [the test machine](../rules/test-machine.md), done on 2026-12-31; M2.34, [the configuration](../rules/configuration.md), done on 2026-12-31; [M2.29, the agents' server on uwui's D-Bus](m2.29-the-agents-server-on-uwuis-d-bus.md), whose week of trial starts once the event loop's is over; [M2.31, the kernel's display](m2.31-the-kernels-display.md), beside M2.29 (owner, 2027-01-01) |
+| After 2a's gate, two tracks | once M2.31 is done, [M2.36, the frames](m2.36-frames-on-a-real-screen.md) on the played kernel; beside them [M2.32, the session and the keeper](m2.32-the-session-and-the-keeper.md), then [M2.33, the input](m2.33-the-owners-input.md) |
 | When M2.31 to M2.34 are done | [M2.35, first light](m2.35-first-light.md): the owner's first ten minutes |
 | Then | [M2.38, the lock](m2.38-the-lock-on-the-desktop.md); [M2.40, the package](m2.40-the-package-and-its-modules.md); [M2.39, the owner's shell](m2.39-the-owners-shell.md), which waits for nothing and fits any gap; [M2.37, direct scanout](m2.37-direct-scanout.md); [M2.42, sizes and splits](m2.42-sizes-and-splits.md), in the layout model first, before the evening |
 | Last | [M2.41, the evening](m2.41-the-evening.md), which waits for all but M2.37; the stage's gate waits for it too |

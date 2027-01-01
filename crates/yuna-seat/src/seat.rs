@@ -123,9 +123,7 @@ impl Seat {
         if self.popups.as_ref().is_some_and(|it| it.root == surface) {
             self.dismiss_popups(out);
         }
-        if self.wanted.is_some_and(|wanted| wanted.surface == surface) {
-            self.wanted = None;
-        }
+        self.unwant(|wanted| wanted.surface == surface);
         self.popup_closed(surface, stamp, space, out);
         self.focus_keyboard(stamp, out);
         self.end_presses_on(|gone, _| gone == surface, stamp, space, out);
@@ -153,7 +151,7 @@ impl Seat {
         if self.popups.as_ref().is_some_and(|it| it.client == client) {
             self.popups = None;
         }
-        self.wanted = self.wanted.filter(|it| it.client != client);
+        self.unwant(|wanted| wanted.client == client);
         if self.focus.is_some_and(|focus| focus.client == client) {
             self.focus = None;
             self.entered_with = None;
@@ -161,6 +159,20 @@ impl Seat {
         self.focus_keyboard(stamp, out);
         self.end_presses_on(|_, gone| gone == client, stamp, space, out);
         self.look_again(stamp, space, out);
+    }
+
+    /// The keyboard is asked to be nowhere, if it was on what `is_gone` names. Popups that borrowed it from
+    /// there keep it.
+    fn unwant(&mut self, is_gone: impl Fn(KeyboardTarget) -> bool) {
+        if !self.wanted.is_some_and(is_gone) {
+            return;
+        }
+        let gone = self.wanted.take();
+        if let Some(popups) = &mut self.popups
+            && popups.borrowed_from == Some(gone)
+        {
+            popups.borrowed_from = Some(None);
+        }
     }
 
     /// The surfaces that `is_gone` names are gone: a button held there no longer keeps the pointer,

@@ -131,7 +131,7 @@ pub(crate) struct State {
     /// compositor ([`ClientProcess::accepted`]).
     pub pidfd_refusal_warned: bool,
     pub compositor_state: CompositorState,
-    /// xdg-shell, with xdg-decoration and xdg-dialog: what clients say of their windows and popups.
+    /// xdg-shell, with xdg-decoration, xdg-dialog and xdg-foreign: what clients say of their windows and popups.
     pub xdg_shell: crate::xdg_shell::XdgShell,
     pub shm_state: ShmState,
     /// The seat it serves, and what follows it.
@@ -147,6 +147,9 @@ pub(crate) struct State {
     pub explicit_sync: crate::explicit_sync::ExplicitSync,
     /// `wp_viewporter`: each surface's viewport (`viewporter.rs`).
     pub viewporter: crate::viewporter::Viewporter,
+    /// `color-representation-v1`: how each surface's client says that its picture is coded
+    /// (`colour_representation.rs`).
+    pub colour_representation: crate::colour_representation::ColourRepresentation,
     /// `wp_fractional_scale_v1`: who tells each surface its scale (`scale.rs`).
     pub fractional_scale: crate::scale::FractionalScale,
     /// The popups that are open (`popups/tree.rs`).
@@ -268,6 +271,7 @@ impl State {
                 yuna_wayland::create_xdg_shell_global::<State>(dh);
                 yuna_wayland::create_xdg_decoration_global::<State>(dh);
                 yuna_wayland::create_xdg_dialog_global::<State>(dh);
+                yuna_wayland::create_xdg_foreign_globals::<State>(dh);
                 crate::xdg_shell::XdgShell::default()
             },
             shm_state: ShmState::new::<State>(dh, Vec::new()),
@@ -297,6 +301,10 @@ impl State {
             viewporter: {
                 yuna_wayland::create_viewporter_global::<State>(dh);
                 crate::viewporter::Viewporter::default()
+            },
+            colour_representation: {
+                yuna_wayland::create_colour_representation_global::<State>(dh);
+                crate::colour_representation::ColourRepresentation::default()
             },
             fractional_scale: {
                 yuna_wayland::create_fractional_scale_global::<State>(dh);
@@ -545,6 +553,7 @@ impl CompositorHandler for State {
         self.colour.surface_destroyed(&id);
         self.explicit_sync.surface_destroyed(&id);
         self.viewporter.surface_destroyed(&id);
+        self.colour_representation.surface_destroyed(&id);
         self.fractional_scale.surface_destroyed(&id);
         self.output_objects.surface_destroyed(&id);
         let never_shown = self.presentation.surface_destroyed(&id);
@@ -556,7 +565,7 @@ impl CompositorHandler for State {
         } else if get_role(surface) == Some(POPUP_ROLE) {
             self.popup_gone(&id);
         }
-        self.xdg_shell.surface_destroyed(&id);
+        self.xdg_shell_surface_destroyed(&id);
         if get_role(surface) == Some(crate::xwayland::SURFACE_ROLE) {
             self.x11.shell_surfaces.destroyed(&surface.id());
             self.x11_surface_destroyed(surface);
@@ -582,7 +591,7 @@ impl State {
             .get(&toplevel.id())
             .and_then(|toplevel| toplevel.shown_on)
             .or_else(|| {
-                let root = yuna_wayland::ObjectId::from_raw(root.id());
+                let root = yuna_wayland::ObjectId::from_raw(toplevel.id());
                 let of_the_lock = || self.session_lock.output_of(&root);
                 self.layer_shell.output_of(&root).or_else(of_the_lock)
             });
@@ -655,6 +664,7 @@ impl State {
             let commit = || crate::waits::applied_commit(surface);
             let id = yuna_wayland::ObjectId::from_raw(surface.id());
             self.colour.surface_applied(&id, commit);
+            self.representation_applied(surface, &id);
             self.explicit_sync.surface_applied(&id, commit);
             let never_shown = self.presentation.surface_applied(&id, commit);
             self.discard_feedback(never_shown);
@@ -971,6 +981,7 @@ impl State {
                     }
                 }
                 LayerShellChange::LeaveOutput { surface, output } => {
+                    self.dismiss_popups_of(&surface, Some(output));
                     if let Some(wl) = self.wl_surface_of(&surface) {
                         self.tree_leaves(output, &wl);
                         // No frame will show what it last committed.
@@ -1006,6 +1017,8 @@ impl State {
                     }
                 }
                 LayerShellChange::UpdateKeyboardFocus => {
+                    // It may have gone under a fullscreen window, by `set_layer`.
+                    self.dismiss_popups_under_fullscreen();
                     self.focus_keyboard();
                 }
                 LayerShellChange::ScheduleRefresh {
@@ -1029,9 +1042,11 @@ impl State {
                         self.arm_refresh(output);
                     }
                 }
-                LayerShellChange::DismissPopup { popup: _ } => {
-                    // `State::open_popup` dismissed it already, as it does every popup without a
-                    // parent, the only ones that `get_popup` takes (M2.13).
+                LayerShellChange::PopupGiven { popup, surface } => {
+                    let popup = self.xdg_shell.give_popup_parent(&popup, surface);
+                    if let Some(popup) = popup.and_then(|popup| self.wl_surface_of(&popup)) {
+                        self.open_popup(&popup);
+                    }
                 }
             }
         }

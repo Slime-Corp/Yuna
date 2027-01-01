@@ -2,6 +2,7 @@
 
 use proptest::prelude::*;
 use yuna_colour::steps::BlendFormat;
+use yuna_colour::video::{ChromaSite, VideoCoding};
 use yuna_scene::{BufferSize, Content, Damage, Latch, NewBuffer, Placement, RenderList, SceneId};
 use yuna_types::{
     BufferId, BufferRect, BufferSourceRect, ClientId, DeviceRect, FrameId, PixelRect, WindowId,
@@ -45,14 +46,23 @@ struct Surface {
     look: usize,
 }
 
-/// How a surface is shown: its buffer's turn, the side of the square of it shown, and whether it is
-/// opaque.
-const LOOKS: [(Transform, Option<f64>, bool); 4] = [
-    (Transform::Normal, None, false),
-    (Transform::Normal, Some(5.0), true),
-    (Transform::Flipped90, None, true),
-    (Transform::Rotate90, Some(5.0), false),
+/// How a surface is shown: its buffer's turn, the side of the square of it shown, whether it is
+/// opaque, and how its video is coded.
+const LOOKS: [(Transform, Option<f64>, bool, VideoCoding); 4] = [
+    (Transform::Normal, None, false, SAID_NOTHING),
+    (Transform::Normal, Some(5.0), true, CODED),
+    (Transform::Flipped90, None, true, CODED),
+    (Transform::Rotate90, Some(5.0), false, SAID_NOTHING),
 ];
+
+const SAID_NOTHING: VideoCoding = VideoCoding {
+    codes: None,
+    site: None,
+};
+const CODED: VideoCoding = VideoCoding {
+    codes: None,
+    site: Some(ChromaSite::Centre),
+};
 
 fn window(number: u64, at: (u32, u32)) -> Window {
     let surface = Surface {
@@ -85,7 +95,7 @@ fn write(picture: &mut Picture, windows: &[Window]) {
         for surface in &window.surfaces {
             let damage = picture.damage.len();
             let opaque = picture.opaque.len();
-            let (transform, part, is_opaque) = LOOKS[surface.look];
+            let (transform, part, is_opaque, coding) = LOOKS[surface.look];
             if is_opaque {
                 picture.opaque.push(Rect::new(0.0, 0.0, 10.0, 10.0));
             }
@@ -117,6 +127,7 @@ fn write(picture: &mut Picture, windows: &[Window]) {
                     },
                     bytes: 400,
                 },
+                coding,
                 generation: surface.generation,
                 damaged_since: surface.generation - 1,
                 damage: damage..damage + 1,
@@ -179,9 +190,9 @@ impl Fixture {
     }
 
     /// What a list shows of `windows` once fed: each entry's place, content, turn, opacity,
-    /// its groups' included, and whether it is opaque, back to front.
+    /// its groups' included, whether it is opaque, and its video's coding, back to front.
     /// The view is moved and back, so that it gives a list even where nothing changed.
-    fn drawn(&mut self) -> Vec<(DeviceRect, Content, Transform, f32, bool)> {
+    fn drawn(&mut self) -> Vec<(DeviceRect, Content, Transform, f32, bool, VideoCoding)> {
         let view = self.tree.view().expect("a view");
         let config = *self.scene.view_config(view).expect("its configuration");
         for width in [SHAPE.width + 1, SHAPE.width] {
@@ -201,6 +212,7 @@ impl Fixture {
                     entry.transform,
                     list.opacity_over_all(index),
                     entry.opaque,
+                    list.video_coding(entry),
                 )
             })
             .collect();

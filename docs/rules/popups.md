@@ -1,6 +1,7 @@
 # The menus and tooltips of a window
 
-Concerns: `crates/yuna-core/src/popups.rs`, `crates/yuna-core/src/popups`, `crates/yuna/tests/headless/popups.rs`
+Concerns: `crates/yuna-core/src/popups.rs`, `crates/yuna-core/src/popups`, `crates/yuna/tests/headless/popups.rs`,
+`crates/yuna/tests/headless/layer_shell/popups.rs`
 
 What a menu's grab gives and takes is [the seat's](seat.md#popups); what its client says of it,
 [xdg-shell's](xdg-shell.md).
@@ -26,8 +27,25 @@ What a menu's grab gives and takes is [the seat's](seat.md#popups); what its cli
   flip that does not fit is undone. One longer than its output slides no further than until it is about to pass the other edge too, so that what
   is beside its anchor shows. Refused: always its start, as Smithay did, which hides the end of a menu that opens upwards.
 
+## Those of a layer surface
+
+A bar, a dock or a wallpaper opens menus too (`get_popup`). The rules above hold for them, the layer surface in the window's place.
+
+- **They are drawn over all the surfaces of its layer**, and those of `Background` and `Bottom` over the windows, just under `Top`. Refused:
+  leaving these right above their surface, where the windows would hide the menu that a click on the wallpaper opens. Checked by
+  `a_wallpapers_menu_shows_over_the_windows`.
+- **They are kept within the layer surface's output**: a bar at the bottom opens its menus upwards, if the menu allows it. Checked by
+  `a_bars_menu_is_kept_within_its_output`.
+- **A menu that asks for a grab has the keyboard, even from a bar that takes none**: it borrows it from where it is, and gives it back as it
+  closes. It closes if the keyboard is asked elsewhere meanwhile. Only a press that no key followed gives it so: a bar cannot name an old click to take
+  the keys of who types. Refused: leaving the keyboard to the window, which would type what is meant
+  for the menu. Checked by `a_bars_menu_has_the_keyboard_until_a_click_elsewhere` and `a_menu_of_a_bar_borrows_the_keyboard`.
+- **They are dismissed once a fullscreen window hides their layer surface**: nobody sees them, and one may have the keyboard. Checked by
+  `a_menu_goes_with_the_layer_surface_it_is_on`.
+- **A popup made without a parent waits for the protocol that gives it one**, and is its client's error if it commits before. Checked by
+  `a_popup_that_nothing_gives_a_parent_is_an_error`.
+
 ## Not built yet
 
-- **The popups of layer surfaces, those that follow their window, and those across two outputs**: M2.13
-  ([plan](../plan/m2.13-xdg-shell-and-popups.md)). Until then the first are dismissed at once; the others are placed once, and cut at
-  their output's edge.
+- **The popups that follow their window, and those across two outputs**: M2.13
+  ([plan](../plan/m2.13-xdg-shell-and-popups.md)). Until then they are placed once, and cut at their output's edge.

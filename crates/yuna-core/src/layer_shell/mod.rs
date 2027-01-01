@@ -15,8 +15,8 @@
 //! - Pre-commit protocol checks ([`LayerShell::pre_commit`]) run before Smithay commits the
 //!   surface; on error, the surface is marked failed so the following commit applies nothing.
 //!
-//! Popups of layer surfaces (`get_popup`) are out of scope in M2.21 and come with M2.13: a popup
-//! attached here is dismissed at once.
+//! A popup that `get_popup` gives a layer surface is xdg-shell's (`xdg_shell/`), which is told its parent;
+//! `popups.rs` opens and places it.
 
 mod place;
 
@@ -110,8 +110,11 @@ pub(crate) enum LayerShellChange {
         content: bool,
         under_fullscreen: bool,
     },
-    /// Dismiss a popup attached via `get_popup` (layer popups come in M2.13).
-    DismissPopup { popup: ObjectId },
+    /// The `xdg_popup` `popup`, made without a parent, is `surface`'s; no surface's when that is gone.
+    PopupGiven {
+        popup: ObjectId,
+        surface: Option<ObjectId>,
+    },
 }
 
 /// Double-buffered properties of a `zwlr_layer_surface_v1`.
@@ -393,8 +396,9 @@ impl LayerShell {
         }
 
         if let SurfaceRequest::GetPopup { popup } = request {
-            // Popups of layer surfaces come in M2.13: dismiss cleanly so clients do not hang.
-            changes.push(LayerShellChange::DismissPopup { popup });
+            let record = self.by_object.get(object.id());
+            let surface = record.map(|record| record.surface.clone());
+            changes.push(LayerShellChange::PopupGiven { popup, surface });
             return changes;
         }
 
@@ -799,7 +803,7 @@ impl LayerShell {
         self.covered.push(output);
         let focused = self.on_demand_focus.as_ref();
         let focused = focused.and_then(|surface| self.record_of(surface));
-        if focused.is_some_and(|record| !self.may_take_keyboard(record)) {
+        if focused.is_some_and(|record| !self.is_seen(record)) {
             self.on_demand_focus = None;
         }
     }
@@ -836,6 +840,14 @@ impl LayerShell {
     pub(crate) fn output_of(&self, surface: &ObjectId) -> Option<OutputId> {
         let record = self.record_of(surface)?;
         (!record.closed).then_some(record.output)
+    }
+
+    /// The output that shows layer surface `surface`, and its corner there. None while it has no image, or
+    /// under a fullscreen window.
+    pub(crate) fn shown_at(&self, surface: &ObjectId) -> Option<(OutputId, (i32, i32))> {
+        let record = self.record_of(surface)?;
+        self.is_seen(record)
+            .then_some((record.output, record.position))
     }
 
     fn record_of(&self, surface: &ObjectId) -> Option<&Record> {
@@ -897,11 +909,11 @@ impl LayerShell {
         }
         let record = self.record_of(self.on_demand_focus.as_ref()?)?;
         let takes = takes_keyboard_on_click(record.state.current());
-        (takes && self.may_take_keyboard(record)).then_some(&record.surface)
+        (takes && self.is_seen(record)).then_some(&record.surface)
     }
 
     /// Whether the surface of `record` shows, or will once a window's motion ends.
-    fn may_take_keyboard(&self, record: &Record) -> bool {
+    fn is_seen(&self, record: &Record) -> bool {
         let hidden = record.is_under_fullscreen() && self.covered.contains(&record.output);
         record.is_shown() && !hidden
     }
@@ -911,7 +923,7 @@ impl LayerShell {
         self.by_object
             .values()
             .filter(|r| {
-                self.may_take_keyboard(r)
+                self.is_seen(r)
                     && r.state.current().keyboard_interactivity == KeyboardInteractivity::Exclusive
                     && matches!(r.state.current().layer, Layer::Overlay | Layer::Top)
             })

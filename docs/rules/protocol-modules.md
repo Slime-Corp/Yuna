@@ -35,7 +35,9 @@ and the single-owner library rule of
   [a keymap being read](keyboards.md#a-clients-keymap).
 - **Pre-commit validation runs before surface state is applied (owner).** A protocol violation
   checked on commit posts its protocol error, ends that client alone, and leaves the invalid
-  pending state unapplied.
+  pending state unapplied. One exception, until M2.16 holds the surfaces (owner, 2027-01-01): a viewport's source that reaches
+  out of its buffer is judged once the commit applied, since only then is the buffer known; its client is ended all the same
+  ([the page](viewports-and-scales.md)). Refused: a check made for the meantime, which M2.16 would throw away.
 - **A limit on panics (updating
   [ADR-0080](../adr/0080-what-survives-a-failure-and-yunas-own-panics.md))**: catching a client's
   panic without corrupting compositor state holds for a module's pure checks alone, not across
@@ -57,8 +59,7 @@ and the single-owner library rule of
 
 - **Yuna's own Wayland wire**, replacing wayland-rs under `yuna-wayland`: M2.25
   ([plan](../plan/m2.25-waylands-wire.md)).
-- **Moving the remaining protocol modules off Smithay and `State`**: M2.13
-  (`xdg-foreign`), M2.16 (the store), M2.17 (X11), and M2.19, which takes what
-  the core still keeps in `State`.
+- **Moving the remaining protocol modules off Smithay and `State`**: M2.16 (the store), M2.17 (X11), and M2.19,
+  which takes what the core still keeps in `State`.
 
 This page was written with M2.21.

@@ -107,7 +107,7 @@ One Cargo workspace; its crates live in `crates/`.
 | `yuna-ipc` | the commands a caller asks of the compositor, why one is refused ([ADR-0146](adr/0146-the-compositors-interface-yuna-types-and-yuna-ipcs-commands.md)), and the events it tells ([ADR-0153](adr/0153-one-event-stream-marks-at-the-change-mcps-log-per-seat-the-bound.md)) | `yuna-types` |
 | `yuna-layout` | the layout model; its maps of ids hashed by rustc-hash ([ADR-0160](adr/0160-the-layouts-maps-hashed-by-rustc-hash.md)) | `yuna-types`, rustc-hash |
 | `yuna-motion` | the motion of the layout's arrangements; its maps of ids hashed by rustc-hash ([ADR-0228](adr/0228-yunas-maps-keyed-by-its-own-ids-hashed-by-rustc-hash.md)) | `yuna-layout`, `yuna-types`, rustc-hash |
-| `yuna-colour` | the colour vocabulary: image descriptions as `color-management-v1` carries them, with no Wayland object; a view's final steps and its blend target, as data ([ADR-0186](adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)) | nothing |
+| `yuna-colour` | the colour vocabulary: image descriptions as `color-management-v1` carries them, with no Wayland object; how a video's codes stand for colours; a view's final steps and its blend target, as data ([ADR-0186](adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)) | nothing |
 | `yuna-scene` | the retained scene, fed from each frame ([ADR-0205](adr/0205-the-scene-fed-from-each-frame-and-checked-against-smithays.md)): nodes changed by batches, refused whole; views that latch recycled render lists and find their damage per entry and per buffer age; occlusion, ordered groups and the release of buffers in two steps; the lock, captures' filters, a capture's copy of its output and views rooted at a window; groups faded or rounded as one picture ([ADR-0217](adr/0217-a-group-faded-or-rounded-one-picture-an-image-only-where-its-layers-overlap.md)); snapshots of windows, within bounds, and live previews ([ADR-0133](adr/0133-yunas-scene-retained-its-damage-found-at-each-latch.md), [ADR-0188](adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md), [ADR-0193](adr/0193-the-scene-as-built-a-groups-box-clips-ordered-groups-draw-by-place-lists-name-their-scene.md), [ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md), [ADR-0202](adr/0202-snapshots-and-previews-as-built-a-frozen-copy-walked-as-its-window-yunas-own-bounds.md)) | `yuna-types`, `yuna-colour`, rustc-hash |
 | `yuna-render` | the Vulkan renderer, which alone draws ([ADR-0233](adr/0233-vulkan-draws-alone-from-m2-9-and-the-processor-tiers-budget.md)): draws the scene's render lists into images, a group whose layers show through one another apart and then joined once, copies the clients' pixels it is handed, turns a video's luma and chroma into colours, and reads frames back ([ADR-0206](adr/0206-the-vulkan-renderer-as-built-opaque-pieces-an-area-filter-and-a-closed-set-of-pipelines.md)); level 2 of the map, with `unsafe` code | `ash`, `yuna-colour`, `yuna-scene`, `yuna-types`, drm-fourcc, rustc-hash; `glslangValidator` to build |
 | `yuna-config` | the configuration's text read into settings, or into errors placed by line and column, from the tables that its [reference](configuration.md) is written from too ([rules](rules/configuration.md)) | `yuna-ipc`, `yuna-types`, uwui-kdl |
@@ -305,10 +305,11 @@ what it holds. Each module's documentation gives its contracts.
 | [`scale.rs`](../crates/yuna-core/src/scale.rs) | the scale each surface is told |
 | [`presentation.rs`](../crates/yuna-core/src/presentation.rs) | `wp_presentation`: when the content of a commit showed, asked until a frame takes the question, a module [in the new shape](#the-boundary) |
 | [`viewporter.rs`](../crates/yuna-core/src/viewporter.rs) | `wp_viewporter`: which part of its buffer a surface shows, and how large, a module [in the new shape](#the-boundary) |
+| [`colour_representation.rs`](../crates/yuna-core/src/colour_representation.rs) | `color-representation-v1`: how a client says that its videos are coded, a module [in the new shape](#the-boundary) |
 | [`dmabuf.rs`](../crates/yuna-core/src/dmabuf.rs) | `linux-dmabuf`: clients' dmabufs, checked and imported |
 | [`explicit_sync.rs`](../crates/yuna-core/src/explicit_sync.rs) | `linux-drm-syncobj`: the points that clients give with their buffers, a module [in the new shape](#the-boundary); the kernel's timelines (`explicit_sync/timelines.rs`) |
 | [`shell.rs`](../crates/yuna-core/src/shell.rs) | `xdg-shell`'s windows in front of the layout; `Toplevel`, the record both shells' windows share |
-| [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration` and `xdg-dialog-v1` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
+| [`xdg_shell/`](../crates/yuna-core/src/xdg_shell/mod.rs) | `xdg-shell`, with `xdg-decoration`, `xdg-dialog-v1` and `xdg-foreign` ([rules](rules/xdg-shell.md)): what programs say of their windows and menus, and their configures, a module [in the new shape](#the-boundary) |
 | [`layer_shell/`](../crates/yuna-core/src/layer_shell/mod.rs) | `wlr-layer-shell-unstable-v1`: bars, backgrounds, launchers; where each goes and which has the keyboard; the first module [in the new shape](#the-boundary) |
 | [`session_lock/`](../crates/yuna-core/src/session_lock/mod.rs), [`locking.rs`](../crates/yuna-core/src/locking.rs) | `ext-session-lock-v1` ([rules](rules/session-lock.md)): who holds the lock and its surfaces, a module [in the new shape](#the-boundary); what a lock does to the picture, the captures and the input |
 | [`popups.rs`](../crates/yuna-core/src/popups.rs) | the popups: the store of those open, placement, grabs, dismissal |
@@ -639,9 +640,9 @@ window told unresponsive, then responsive, is a story of `x11_windows.rs`.
 ### Popups
 
 Popups ([`popups.rs`](../crates/yuna-core/src/popups.rs), [the rules](rules/popups.md)) are not windows of the layout:
-`popups/tree.rs` keeps each window's in the order that they opened, each with its place, by surface ids alone. A popup is placed
-by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its window, called
-back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
+`popups/tree.rs` keeps each window's, and each layer surface's, in the order that they opened, each with its place, by surface ids
+alone. A popup is placed by its positioner (`popups/place.rs`) within the output its window is shown on, drawn just above its
+window, or above the layer of its layer surface, called back with it, and dismissed with it. An explicit grab is granted only in answer to the user, by a serial the seat sent
 ([the seat](rules/seat.md#popups)). Between refreshes, the keyboard moves only within the window it is on. A popup past
 a bound (`MAX_POPUPS_PER_WINDOW`, `MAX_POPUP_DEPTH`), or with a nonsense positioner, is dismissed
 at once.
@@ -989,7 +990,7 @@ Smithay's surface data ([`waits.rs`](../crates/yuna-core/src/waits.rs),
   the core applies them before the request returns. Its checks of a commit run before Smithay applies it,
   but for a viewport's source, checked against the buffer that the commit brought.
 - When the surface is destroyed, each module drops its record.
-- On it: colour management, the X11 shell, xdg-shell, layer-shell, the session's lock, presentation, explicit synchronisation and viewporter, whose state of a commit the core gives
+- On it: colour management, the X11 shell, xdg-shell, layer-shell, the session's lock, presentation, explicit synchronisation, colour representation and viewporter, whose state of a commit the core gives
   Smithay before it takes the buffer, until M2.16.
 
 ### Colours

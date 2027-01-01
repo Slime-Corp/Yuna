@@ -1,18 +1,19 @@
 Wait for the first configure before a buffer is attached.
 
-xdg-shell forbids a buffer on an xdg_surface before its first configure is acknowledged. WLCS's
-surface builder and the popup tests' parent window attach one at once, so a compositor that holds
-clients to the rule, as Yuna does, disconnects them before the test judges anything. Both now wait,
-as create_xdg_shell_stable_surface does.
+xdg-shell and layer-shell forbid a buffer on a surface before its first configure is acknowledged.
+WLCS's surface builder, the popup tests' parent, a window or a layer surface, and the popup of
+simple_popup_positioned_correctly attach one at once, so a compositor that holds clients to the
+rule, as Yuna does, disconnects them before the test judges anything. All now wait, as
+create_xdg_shell_stable_surface does. The popup tests also move a layer surface as they move a window,
+by the server: its anchor and margins place it instead.
 
 Why Yuna carries this, and until when: docs/adr/0229. The lines below are a change to WLCS, under
 its license, GPL-3.0-only; they are built into WLCS alone, never into Yuna.
 
 diff --git a/include/xdg_shell_stable.h b/include/xdg_shell_stable.h
-index 52fff6e..b029b9b 100644
 --- a/include/xdg_shell_stable.h
 +++ b/include/xdg_shell_stable.h
-@@ -40,6 +40,10 @@ public:
+@@ -40,6 +40,10 @@
  
      MOCK_METHOD(void, configure, (uint32_t serial));
  
@@ -24,10 +25,9 @@ index 52fff6e..b029b9b 100644
  
  private:
 diff --git a/src/surface_builder.cpp b/src/surface_builder.cpp
-index 9d2ef84..1909562 100644
 --- a/src/surface_builder.cpp
 +++ b/src/surface_builder.cpp
-@@ -96,6 +96,7 @@ auto wlcs::XdgStableSurfaceBuilder::build(
+@@ -96,6 +96,7 @@
          *xdg_surface,
          left_offset, top_offset,
          size.first - left_offset - right_offset, size.second -bottom_offset - top_offset);
@@ -36,10 +36,9 @@ index 9d2ef84..1909562 100644
      surface->run_on_destruction(
          [xdg_surface, xdg_toplevel]() mutable
 diff --git a/src/xdg_shell_stable.cpp b/src/xdg_shell_stable.cpp
-index 3c6a2dc..4c24f91 100644
 --- a/src/xdg_shell_stable.cpp
 +++ b/src/xdg_shell_stable.cpp
-@@ -38,6 +38,19 @@ wlcs::XdgSurfaceStable::~XdgSurfaceStable()
+@@ -38,6 +38,19 @@
      xdg_surface_destroy(shell_surface);
  }
  
@@ -59,11 +58,51 @@ index 3c6a2dc..4c24f91 100644
  // XdgToplevelStable
  
  wlcs::XdgToplevelStable::State::State(int32_t width, int32_t height, struct wl_array *states)
+diff --git a/tests/wlr_layer_shell_v1.cpp b/tests/wlr_layer_shell_v1.cpp
+--- a/tests/wlr_layer_shell_v1.cpp
++++ b/tests/wlr_layer_shell_v1.cpp
+@@ -1031,8 +1031,9 @@
+             popup_configured_position.y = Y{y};
+         });
+ 
+-    popup_wl_surface.attach_visible_buffer(popup_size.first, popup_size.second);
++    wl_surface_commit(popup_wl_surface);
+     client.dispatch_until([&](){ return popup_surface_configure_count > 0; });
++    popup_wl_surface.attach_visible_buffer(popup_size.first, popup_size.second);
+ 
+     EXPECT_THAT(
+         popup_configured_position,
 diff --git a/tests/xdg_popup.cpp b/tests/xdg_popup.cpp
-index fdfcbf7..f29b2eb 100644
 --- a/tests/xdg_popup.cpp
 +++ b/tests/xdg_popup.cpp
-@@ -265,6 +265,7 @@ public:
+@@ -196,7 +196,7 @@
+         surface_rendered = false;
+         wl_surface_commit(surface);
+         client->dispatch_until([this]() { return surface_rendered; });
+-        the_server.move_surface_to(surface, parent_position_.first, parent_position_.second);
++        place_parent();
+     }
+ 
+     void map_popup(PositionerParams const& params)
+@@ -217,10 +217,16 @@
+     {
+         auto const output_size = client->output_state(0).mode_size.value();
+         parent_position_ = parent_position_func(output_size.first, output_size.second);
+-        the_server.move_surface_to(surface, parent_position_.first, parent_position_.second);
++        place_parent();
+         client->roundtrip();
+     }
+ 
++    /// Puts the parent at `parent_position_`.
++    virtual void place_parent()
++    {
++        the_server.move_surface_to(surface, parent_position_.first, parent_position_.second);
++    }
++
+     auto parent_position() -> std::pair<int, int>
+     {
+         return parent_position_;
+@@ -265,6 +271,7 @@
            toplevel{std::in_place, xdg_shell_surface.value()},
            parent{&*xdg_shell_surface}
      {
@@ -71,3 +110,26 @@ index fdfcbf7..f29b2eb 100644
          wait_for_frame_to_render();
      }
  
+@@ -513,9 +520,22 @@
+         zwlr_layer_surface_v1_set_keyboard_interactivity(
+             layer_surface,
+             ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
++        wl_surface_commit(surface);
++        layer_surface.dispatch_until_configure();
+         wait_for_frame_to_render();
+     }
+ 
++    /// By its anchor and margins, as the protocol has a layer surface placed: it is no window to move.
++    void place_parent() override
++    {
++        zwlr_layer_surface_v1_set_anchor(
++            layer_surface,
++            ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
++        zwlr_layer_surface_v1_set_margin(layer_surface, parent_position_.second, 0, 0, parent_position_.first);
++        wl_surface_commit(surface);
++        client->roundtrip();
++    }
++
+     void dispatch_until_popup_configure() override
+     {
+         client->dispatch_until(

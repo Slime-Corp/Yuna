@@ -67,6 +67,9 @@ layout(push_constant) uniform Entry {
     // Chroma's texel at grey, and what takes the rest of a texel from -0.5 to 0.5.
     float grey;
     float chroma_gain;
+    // Where each chroma was taken, in halves of a pixel past the centre of the first that shares it: to the
+    // right in the lowest bit, down in the others.
+    uint chroma_site;
 #else
     // 1 where the entry is opaque, whatever its texels' alpha; else 0.
     float solid;
@@ -130,9 +133,9 @@ layout(set = 0, binding = 1) uniform sampler2D chroma_texture;
 vec4 content(const vec2 place) {
     vec2 from = place - pixel;
     vec2 centre = texel + from.x * stride.xy + from.y * stride.zw;
-    // The same point in the chroma's texels, each taken on the left column of the two that share it and
-    // between their rows; and those that the source touches.
-    vec2 chroma_centre = 0.5 * (centre + vec2(0.5, 0.0));
+    // The same point in the chroma's texels, and those that the source touches.
+    vec2 taken = 0.5 * vec2(chroma_site & 1u, chroma_site >> 1);
+    vec2 chroma_centre = 0.5 * (centre + 0.5 - taken);
     vec4 touched = vec4(floor(0.5 * bounds.xy), ceil(0.5 * bounds.zw));
     float luma;
     vec2 chroma;

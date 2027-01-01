@@ -1,22 +1,33 @@
-//! The scene's two counted tables: colour descriptions, interned
+//! The scene's two counted tables: what the nodes' colours mean, interned
 //! ([ADR-0186](../../../docs/adr/0186-yuna-colour-made-at-m2-7a-descriptions-and-the-final-steps-shape.md)),
 //! and buffers, counted by their uses
 //! ([ADR-0188](../../../docs/adr/0188-the-scenes-contract-recycled-lists-two-releases-refusal-and-its-bounds.md)).
 
 use rustc_hash::FxHashMap;
 use yuna_colour::description::Description;
+use yuna_colour::video::VideoCoding;
 use yuna_types::BufferId;
 
 use crate::{DESCRIPTIONS, Effects};
 
-/// One description of the table and the nodes that use it.
+/// What a node's colours mean. One that says nothing has no place in the table.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Meaning {
+    /// None for sRGB.
+    pub(crate) description: Option<Description>,
+    /// How its video is coded. Here rather than in the node's list entry, whose copy and comparison every
+    /// other entry of every latch would pay for.
+    pub(crate) coding: VideoCoding,
+}
+
+/// One meaning of the table and the nodes that use it.
 #[derive(Debug, Clone)]
 pub(crate) struct Interned {
-    pub(crate) description: Description,
+    pub(crate) meaning: Meaning,
     pub(crate) uses: u32,
 }
 
-/// The colour descriptions the nodes use, each once, at most [`DESCRIPTIONS`].
+/// What the colours of the nodes mean, each meaning once, at most [`DESCRIPTIONS`].
 #[derive(Debug, Default)]
 pub(crate) struct Descriptions {
     pub(crate) entries: Vec<Option<Interned>>,
@@ -29,16 +40,21 @@ pub(crate) struct Descriptions {
 }
 
 impl Descriptions {
-    /// The index of `description`, used once more: the one already held if an equal one is, or a
+    /// What the entry at `index` means, if it is in use.
+    pub(crate) fn meaning(&self, index: u16) -> Option<&Meaning> {
+        let entry = self.entries.get(usize::from(index))?.as_ref()?;
+        Some(&entry.meaning)
+    }
+
+    /// The index of `meaning`, used once more: the one already held if an equal one is, or a
     /// new one; `None` when the table is full.
-    pub(crate) fn intern(&mut self, description: &Description) -> Option<u16> {
-        // Linear, at most 256 comparisons, when a batch sets a description: the latch never
+    pub(crate) fn intern(&mut self, meaning: Meaning) -> Option<u16> {
+        // Linear, at most 256 comparisons, when a batch sets a meaning: the latch never
         // compares them.
-        let held = self.entries.iter().position(|entry| {
-            entry
-                .as_ref()
-                .is_some_and(|entry| entry.description == *description)
-        });
+        let held = self
+            .entries
+            .iter()
+            .position(|entry| entry.as_ref().is_some_and(|entry| entry.meaning == meaning));
         if let Some(index) = held {
             if let Some(Some(entry)) = self.entries.get_mut(index) {
                 entry.uses += 1;
@@ -55,10 +71,7 @@ impl Descriptions {
             None => return None,
         };
         if let Some(entry) = self.entries.get_mut(index) {
-            *entry = Some(Interned {
-                description: description.clone(),
-                uses: 1,
-            });
+            *entry = Some(Interned { meaning, uses: 1 });
         }
         self.version += 1;
         u16::try_from(index).ok()
@@ -90,7 +103,7 @@ impl Descriptions {
         }
     }
 
-    /// The generation of the description at `index`.
+    /// The generation of the meaning at `index`.
     pub(crate) fn generation(&self, index: u16) -> u32 {
         self.generations
             .get(usize::from(index))
@@ -98,7 +111,7 @@ impl Descriptions {
             .unwrap_or(0)
     }
 
-    /// The descriptions in use.
+    /// The meanings in use.
     pub(crate) fn len(&self) -> usize {
         self.entries.iter().filter(|entry| entry.is_some()).count()
     }

@@ -43,6 +43,9 @@ use yuna_surfaces::UpdateNumber;
 use yuna_types::{OutputId, Rect, Size, WindowId, WindowShell};
 use yuna_wayland::xdg_decoration::{self, DecorationDispatch, DecorationRequest};
 use yuna_wayland::xdg_dialog::{self, DialogDispatch, DialogRequest};
+use yuna_wayland::xdg_foreign::{
+    ExporterRequest, ForeignDispatch, ImportedRequest, ImporterRequest,
+};
 use yuna_wayland::xdg_shell::{
     POPUP_ROLE, PopupRequest, PositionerRequest, TOPLEVEL_ROLE, ToplevelConfigure, ToplevelRequest,
     ToplevelStates, WmBaseRequest, XdgShellDispatch, XdgSurfaceRequest,
@@ -60,7 +63,7 @@ use crate::popups::{Place, Popups};
 use crate::rest::DrawCause;
 use crate::state::{ClientState, State, client_number, has_pending_buffer, live_wl_surface};
 use crate::waits::{applied_commit, next_commit};
-use crate::xdg_shell::{StateAsked, SurfaceRole, XdgShell, XdgShellChange, XdgShellView};
+use crate::xdg_shell::{Handle, StateAsked, SurfaceRole, XdgShell, XdgShellChange, XdgShellView};
 use crate::xwayland::{X11Client, X11Toplevel};
 
 /// The most windows one client may have in the layout, so that one client cannot fill it alone
@@ -317,6 +320,17 @@ impl XdgShellView for CoreView<'_> {
     fn next_serial(&self) -> yuna_wayland::Serial {
         yuna_wayland::Serial(SERIAL_COUNTER.next_serial().into())
     }
+
+    fn new_handle(&self) -> Option<Handle> {
+        let mut bytes = [0; 16];
+        match yuna_process::fill_random(&mut bytes) {
+            Ok(()) => Some(Handle(u128::from_ne_bytes(bytes))),
+            Err(error) => {
+                tracing::warn!(%error, "a window is not exported");
+                None
+            }
+        }
+    }
 }
 
 /// An output as the descriptions of windows read it (`State::describe_window`): where its frame
@@ -447,6 +461,51 @@ impl State {
             .then_some(parent)
     }
 
+    /// The parent that the client of the window of `root` names changed: the layout is told, if the window
+    /// is open. One named before it opens is read as it opens ([`State::open_options`]).
+    pub(crate) fn parent_changed(&mut self, root: &WlSurface) {
+        let Some((window, parent)) = self.parent_named(root) else {
+            return;
+        };
+        if self.layout.parent(window) == parent {
+            return;
+        }
+        if let Err(error) = self.layout.set_parent(window, parent) {
+            // X11's clients may name each other in a circle: the last to close it has no parent.
+            tracing::debug!(error = %refusal(error), window = window.0, "a parent is refused");
+            let _ = self.layout.set_parent(window, None);
+        }
+        self.mark_layout_changed(Change::Animated);
+    }
+
+    /// The windows whose client names that of `root` as their parent.
+    fn children_named(&self, root: &WlSurface) -> Vec<WlSurface> {
+        let toplevel = self.toplevels.get(&root.id());
+        match toplevel.map(|it| &it.shell) {
+            Some(Shell::Xdg(surface)) => {
+                let surface = id_of(surface);
+                let children = self.xdg_shell.children(&surface);
+                children.filter_map(|it| self.wl_surface_of(it)).collect()
+            }
+            Some(Shell::X11(x11)) => self.x11_children(x11),
+            None => Vec::new(),
+        }
+    }
+
+    /// The window of `root` in the layout, and that of the parent that its client names, if each is open.
+    fn parent_named(&self, root: &WlSurface) -> Option<(WindowId, Option<WindowId>)> {
+        let toplevel = self.toplevels.get(&root.id())?;
+        let parent = match &toplevel.shell {
+            Shell::Xdg(surface) => {
+                let parent = self.xdg_shell.parent(&id_of(surface));
+                parent.and_then(|parent| self.wl_surface_of(parent))
+            }
+            Shell::X11(x11) => self.x11_parent(x11),
+        };
+        let parent = parent.and_then(|parent| self.toplevels.get(&parent.id())?.window);
+        Some((toplevel.window?, parent))
+    }
+
     /// What the layout needs to open the toplevel of `root`, from what its client asked, and
     /// whether its seat opens windows floating, as `seat create`, `--floating` and a test seam set
     /// it (`Compositor::set_seat_opens_floating`).
@@ -568,6 +627,11 @@ impl State {
         let waiting_activation = toplevel.waiting_activation.take();
         toplevel.opening = Some(DrawCause::Commit(client_number(root)));
         tracing::debug!(window = window.0, "window opened");
+        // Those that named it before it was open.
+        let children = self.children_named(root).into_iter();
+        let children = children.filter_map(|child| self.toplevels.get(&child.id())?.window);
+        self.layout
+            .set_parent_of_all(children.collect::<Vec<_>>(), window);
         self.mark_window_opened(Change::Animated);
         if let Some(token) = waiting_activation {
             self.activate(window, token);
@@ -727,7 +791,7 @@ impl State {
             self.leave_output(root, output);
         }
         // After `leave_output`, which reaches the popups through their window's tree.
-        self.dismiss_popups_of(root);
+        self.dismiss_popups_of(&id_of(root), None);
         if let Err(error) = self.layout.close_window(window) {
             tracing::warn!(error = %refusal(error), window = window.0, "closing a window failed");
         }
@@ -1578,7 +1642,10 @@ impl State {
             XdgShellChange::PopupMade { surface } => {
                 if let Some(surface) = self.wl_surface_of(&surface) {
                     let _ = give_role(&surface, POPUP_ROLE);
-                    self.open_popup(&surface);
+                    // One without a parent waits for the protocol that gives it one, before its first commit.
+                    if !self.xdg_shell.popup_lacks_parent(&id_of(&surface)) {
+                        self.open_popup(&surface);
+                    }
                 }
             }
             XdgShellChange::ConfigureToplevel(configure) => self.send_configure(&configure),
@@ -1602,6 +1669,18 @@ impl State {
                 if let Some(window) = toplevel.and_then(|toplevel| toplevel.window) {
                     self.events.window_texts_changed(window);
                 }
+            }
+            XdgShellChange::ParentChanged { surface } => {
+                if let Some(root) = self.wl_surface_of(&surface) {
+                    self.parent_changed(&root);
+                }
+            }
+            XdgShellChange::Exported { object, handle } => {
+                let display = Display::from_wayland(self.display_handle.clone());
+                display.send_export_handle(&object, handle.to_string());
+            }
+            XdgShellChange::ImportEnded { object } => {
+                Display::from_wayland(self.display_handle.clone()).end_import(&object);
             }
             XdgShellChange::StateAsked { surface, state } => {
                 if let Some(root) = self.wl_surface_of(&surface) {
@@ -1629,6 +1708,13 @@ impl State {
         buffer: BufferChange,
     ) -> bool {
         self.ask_xdg_shell(|module, view| module.pre_commit(view, &id_of(surface), buffer))
+    }
+}
+
+impl State {
+    /// The `wl_surface` `surface` was destroyed, its window or its popup closed already.
+    pub(crate) fn xdg_shell_surface_destroyed(&mut self, surface: &ObjectId) {
+        self.ask_xdg_shell(|module, _| module.surface_destroyed(surface));
     }
 }
 
@@ -1669,7 +1755,7 @@ impl XdgShellDispatch for State {
         };
         // Before its texts are forgotten: its closing tells them.
         self.toplevel_gone(&root);
-        self.xdg_shell.role_destroyed(object);
+        self.ask_xdg_shell(|module, _| module.role_destroyed(object));
         // What it asked before is not its surface's next window's.
         self.apply_waiting(&root);
     }
@@ -1679,7 +1765,7 @@ impl XdgShellDispatch for State {
             return;
         };
         self.popup_gone(&surface);
-        self.xdg_shell.role_destroyed(object);
+        self.ask_xdg_shell(|module, _| module.role_destroyed(object));
         if let Some(surface) = self.wl_surface_of(&surface) {
             self.apply_waiting(&surface);
         }
@@ -1706,6 +1792,28 @@ impl DecorationDispatch for State {
     }
 }
 
+impl ForeignDispatch for State {
+    fn exporter_request(&mut self, object: &ObjectHandle, request: ExporterRequest) {
+        self.ask_xdg_shell(|module, view| module.handle_exporter_request(view, object, request));
+    }
+
+    fn importer_request(&mut self, _: &ObjectHandle, request: ImporterRequest) {
+        self.ask_xdg_shell(|module, _| module.handle_importer_request(request));
+    }
+
+    fn imported_request(&mut self, object: &ObjectHandle, request: ImportedRequest) {
+        self.ask_xdg_shell(|module, _| module.handle_imported_request(object, request));
+    }
+
+    fn exported_destroyed(&mut self, object: &ObjectId) {
+        self.ask_xdg_shell(|module, _| module.exported_destroyed(object));
+    }
+
+    fn imported_destroyed(&mut self, object: &ObjectId) {
+        self.ask_xdg_shell(|module, _| module.imported_destroyed(object));
+    }
+}
+
 impl DialogDispatch for State {
     fn dialog_manager_request(
         &mut self,
@@ -1727,6 +1835,7 @@ impl DialogDispatch for State {
 yuna_wayland::delegate_xdg_shell!(State);
 yuna_wayland::delegate_xdg_decoration!(State);
 yuna_wayland::delegate_xdg_dialog!(State);
+yuna_wayland::delegate_xdg_foreign!(State);
 
 #[cfg(test)]
 mod tests;

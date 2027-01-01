@@ -37,6 +37,7 @@ use yuna_xwm::MAX_PROPERTIES_PER_CLIENT;
 
 use crate::at_pointer::difference;
 use crate::virtual_input_client::VirtualDriver;
+use crate::x11_bounds::lies_below;
 use crate::x11_client::{
     Geometry, Image, PATIENCE, WindowSpec, X11Client, connect, step, step_pumping,
 };
@@ -1521,6 +1522,84 @@ fn a_transient_x11_dialog_opens_floating_at_its_own_size_over_its_parent() {
     seat.compositor
         .check_windows()
         .expect("the layout and the shells agree");
+}
+
+/// `WM_TRANSIENT_FOR` changed, taken back, and given in a circle, on windows that are open: the layout
+/// follows, and X11's own stacking with it. A parent that opens after its dialog is its parent too.
+#[test]
+fn an_x11_window_changes_the_window_it_is_transient_for() {
+    let mut seat = X11Seat::new("transient", &[at_1_5()], ClockMode::Real, off());
+    let compositor = &mut seat.compositor;
+    let client = connect(compositor, &seat.display);
+    let (client, late) = step(compositor, client, |client| {
+        client.create(&WindowSpec::named("late"))
+    });
+    let dialog = |title: &str, parent| WindowSpec {
+        transient_for: Some(parent),
+        rect: (0, 0, 300, 200),
+        ..WindowSpec::named(title)
+    };
+    let (client, early, early_described, _) =
+        open_drawn(compositor, client, &dialog("early", late));
+    let (client, over, over_described, _) = open_drawn(compositor, client, &dialog("over", early));
+    let (early_id, over_id) = (early_described.id, over_described.id);
+    assert_eq!(compositor.layout().parent(early_id), None);
+    assert_eq!(compositor.layout().parent(over_id), Some(early_id));
+
+    let (client, ()) = step(compositor, client, move |client| {
+        let mapped = client.connection.map_window(late);
+        mapped.map_err(|e| e.to_string())?;
+        client.sync()?;
+        client.draw(late, &Image::sharp(640, 480))
+    });
+    let late_id = window_titled(compositor, "late").id;
+    assert_eq!(compositor.layout().parent(early_id), Some(late_id));
+
+    let command = |compositor: &mut Compositor, command| {
+        let done = compositor.command(Caller::on_seat(AGENT_SEAT), command);
+        done.expect("the command is taken");
+    };
+    let focus =
+        |compositor: &mut Compositor, window| command(compositor, Command::FocusWindow(window));
+    // Its parent was not open, so that it opened tiled.
+    let floating = Command::SetFloating {
+        window: Some(early_id),
+        on: true,
+    };
+    command(compositor, floating);
+    // Above its parent, which has the focus.
+    focus(compositor, early_id);
+    let (client, ()) = step(compositor, client, move |c| lies_below(c, early, over));
+
+    let name = |compositor: &mut Compositor, client, window, parent: Option<Window>| {
+        let (client, ()) = step(compositor, client, move |client| {
+            client.set_transient_for(window, parent)
+        });
+        client
+    };
+    let becomes = |compositor: &mut Compositor, window, parent| {
+        wait(
+            compositor,
+            "the layout has the parent named",
+            |compositor| (compositor.layout().parent(window) == parent).then_some(()),
+        );
+    };
+    let client = name(compositor, client, over, None);
+    becomes(compositor, over_id, None);
+    focus(compositor, early_id);
+    let (client, ()) = step(compositor, client, move |c| lies_below(c, over, early));
+
+    let client = name(compositor, client, over, Some(early));
+    becomes(compositor, over_id, Some(early_id));
+    let (client, ()) = step(compositor, client, move |c| lies_below(c, early, over));
+    // Each other's: the last named has none.
+    let client = name(compositor, client, early, Some(over));
+    becomes(compositor, early_id, None);
+    let _client = name(compositor, client, over, Some(late));
+    becomes(compositor, over_id, Some(late_id));
+    assert_eq!(compositor.layout().parent(early_id), None);
+    let layout = compositor.layout();
+    layout.check_invariants().expect("the layout holds");
 }
 
 #[test]

@@ -3,8 +3,9 @@
 //!
 //! Bytes are compared whole, but for an error's text, which is Yuna's own. A random session has one client at a time,
 //! which reads all that it is told. In the wire's own tests alone: what one client does to another, a full socket, a
-//! client that leaves, a global that some clients do not see, a number made a [`Fixed`]. A message with a descriptor is
-//! never spoilt here.
+//! client that leaves, a global that some clients do not see, a number made a [`Fixed`]. Descriptors that
+//! wait for a spoilt message are compared as they come: Yuna alone reads no further than each
+//! (`a_descriptor_that_comes_after_its_message_is_too_late`).
 
 #[path = "../../../crates/yuna-wayland/tests/wire/client.rs"]
 #[allow(
@@ -31,11 +32,11 @@ use std::collections::VecDeque;
 use std::os::fd::AsFd;
 
 use proptest::prelude::*;
-use yuna_wayland::wire::{Argument, Fixed, ObjectId, Sent};
+use yuna_wayland::wire::{Argument, Ended, Fixed, ObjectId, Sent};
 use yuna_wayland_reference::libwayland::Value;
 
 use both::*;
-use client::{bind, file, get_registry, message, sync, text, words};
+use client::{bind, content, file, get_registry, message, sync, text, words};
 use compositor::*;
 
 #[test]
@@ -106,6 +107,16 @@ enum Step {
     Offer(u32),
     Withdraw(usize),
     Forget(usize),
+}
+
+impl Step {
+    /// Whether the client sends descriptors with it.
+    fn brings_descriptors(&self) -> bool {
+        matches!(
+            self,
+            Step::Give(..) | Step::GiveTwo(..) | Step::Astray(..) | Step::Ahead(..)
+        )
+    }
 }
 
 /// The arguments of `say` and of `said`.
@@ -339,7 +350,7 @@ fn play(both: &mut Both, pair: &mut Pair, step: &Step) -> Vec<u8> {
             }
             both.yuna.server.error(object, *code, "refused");
             both.libwayland.error(pair.judged, number, *code, "refused");
-            // The one difference that is meant: libwayland ends a client at its next request, and has that request
+            // A difference that is meant: libwayland ends a client at its next request, and has that request
             // handled. Yuna's wire ends it at once.
             pair.send(&message(number, WORK, &[]));
             both.yuna.round();
@@ -408,21 +419,42 @@ fn play(both: &mut Both, pair: &mut Pair, step: &Step) -> Vec<u8> {
 fn play_all(steps: &[(Step, Option<Spoil>, bool)]) {
     let mut both = Both::new();
     let mut pair = both.join(2);
+    // Whether a message of this client's was spoilt: those after it may be read as others.
+    let mut is_spoilt = false;
+    // Whether descriptors were sent since the last comparison.
+    let mut descriptors_wait = false;
     for (step, spoil, with_the_next) in steps {
+        // One of these others may take more descriptors than those that came with it, the next ones too: libwayland
+        // alone may have read these already (`a_descriptor_that_comes_after_its_message_is_too_late`).
+        if is_spoilt && descriptors_wait && step.brings_descriptors() {
+            both.compare(&mut pair, &format!("before {step:?}"));
+            descriptors_wait = false;
+            if both.parted {
+                return;
+            }
+            if pair.of_yuna.closed {
+                pair = both.join(3);
+                is_spoilt = false;
+            }
+        }
+        descriptors_wait |= step.brings_descriptors();
         let mut bytes = play(&mut both, &mut pair, step);
         if let (Some(spoil), false) = (spoil, bytes.is_empty()) {
             bytes = spoilt(bytes, spoil);
+            is_spoilt = true;
         }
         pair.send(&bytes);
         if *with_the_next && bytes.len() < 200 {
             continue;
         }
         both.compare(&mut pair, &format!("{step:?}"));
+        descriptors_wait = false;
         if both.parted {
             return;
         }
         if pair.of_yuna.closed {
             pair = both.join(3);
+            is_spoilt = false;
         }
     }
     both.compare(&mut pair, "the end");
@@ -462,6 +494,40 @@ proptest! {
         pair.send(&words(&random));
         both.compare(&mut pair, "random words");
     }
+}
+
+/// A message whose last descriptor comes with the next one. Yuna reads a socket once a round, and a read stops at the
+/// first send that brings descriptors, so it finds the message whole without its last; libwayland reads on, and has both
+/// if both were sent. No client of libwayland's sends one so: its descriptors go ahead of its bytes.
+#[test]
+fn a_descriptor_that_comes_after_its_message_is_too_late() {
+    let mut both = Both::new();
+    let mut pair = both.join(2);
+    let give_two = message(THING_NUMBER, GIVE_TWO, &[]);
+    pair.send_with(&give_two, &["first".to_owned()]);
+    let work = message(THING_NUMBER, WORK, &[]);
+    pair.send_with(&work, &["second".to_owned()]);
+    for _ in 0..3 {
+        both.yuna.round();
+        both.libwayland.round();
+    }
+    let judged = both.libwayland.take_requests();
+    let judged: Vec<_> = judged.iter().map(|(_, name, _)| name.as_str()).collect();
+    assert_eq!(judged, ["give_two", "work"]);
+    let taken = both.libwayland.take_descriptors().into_iter().map(content);
+    assert_eq!(taken.collect::<Vec<_>>(), ["first", "second"]);
+    let notes = &both.yuna.notes;
+    assert!(notes.requests.is_empty(), "{:?}", notes.requests);
+    let ended = notes.ended.last();
+    assert!(
+        matches!(ended, Some((id, Ended::Error(_))) if *id == pair.id),
+        "{ended:?}"
+    );
+    // `wl_display.error`: a message that lacks something is an invalid method, told on the display.
+    let events = pair.of_yuna.events();
+    let error = events.last().expect("an error");
+    assert_eq!((error.object, error.opcode), (1, 0));
+    assert_eq!((error.word(0), error.word(1)), (1, 1));
 }
 
 #[test]

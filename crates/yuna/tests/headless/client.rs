@@ -9,8 +9,10 @@
 
 mod activation;
 mod buffers;
+mod colour_representation;
 mod dialog;
 mod explicit_sync;
+mod foreign;
 mod keyboard;
 mod popups;
 mod process;
@@ -52,6 +54,7 @@ pub use wayland_protocols::wp::presentation_time::client::wp_presentation_feedba
 pub use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
 pub use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
+pub use colour_representation::Offered;
 pub use popups::{Anchor, ConstraintAdjustment, Gravity, Parent, Placement};
 
 /// One `xdg_surface.configure`, with the `xdg_toplevel.configure` that came before it.
@@ -186,6 +189,8 @@ pub struct ClientState {
     pub removed_globals: Vec<u32>,
     /// Every global announced, by its registry name and interface.
     pub announced_globals: Vec<(u32, String)>,
+    /// What the last colour representation manager bound said that clients may say, in order.
+    pub codings_offered: Vec<Offered>,
     seat: Option<wl_seat::WlSeat>,
     pub windows: Vec<Window>,
     pub subsurfaces: Vec<Subsurface>,
@@ -198,6 +203,7 @@ pub struct ClientState {
     tokens: Vec<Option<String>>,
     wm_dialog: Option<xdg_wm_dialog_v1::XdgWmDialogV1>,
     dialogs: Vec<xdg_dialog_v1::XdgDialogV1>,
+    foreign: foreign::Foreign,
 }
 
 /// What a `wl_callback` is for.

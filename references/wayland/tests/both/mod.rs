@@ -23,7 +23,7 @@ pub struct Both {
     pub yuna: Compositor,
     pub libwayland: Libwayland,
     pub globals: Vec<(GlobalId, JudgedGlobal)>,
-    /// Whether a request made two objects of one number: the one message that Yuna refuses and libwayland lets pass.
+    /// Whether a request made two objects of one number, which Yuna refuses and libwayland lets pass.
     /// Nothing is compared any more.
     pub parted: bool,
 }

@@ -9,6 +9,10 @@
 //! ([ADR-0026](../../../docs/adr/0026-real-clients-in-the-layout.md)); a size a command gives it
 //! is asked once, and the window goes on following its commits
 //! ([ADR-0183](../../../docs/adr/0183-the-ipcs-reads-and-commands-minimise-a-floating-size-outputs.md)).
+//!
+//! A dialog is always above its parent, whichever has the focus ([`Floating::keep_over_parents`]).
+
+use rustc_hash::FxHashMap;
 
 use crate::area::Area;
 use crate::geometry::nearest_in_direction;
@@ -25,6 +29,9 @@ struct FloatingWindow {
     rect: Rect,
     /// Shown over every workspace of its output (Hyprland's pin).
     pinned: bool,
+    /// When it last had the focus here, among the others, 0 if never: the stack does not tell, since a dialog
+    /// is above its parent whichever had the focus last.
+    focused_at: u64,
 }
 
 /// The floating windows of one workspace.
@@ -34,6 +41,8 @@ pub(crate) struct Floating {
     windows: Vec<FloatingWindow>,
     /// The one focused when focus is among floating windows; set whenever a window floats.
     focused: Option<WindowId>,
+    /// How many times a window took the focus.
+    focuses: u64,
 }
 
 impl Floating {
@@ -88,32 +97,102 @@ impl Floating {
             window,
             rect,
             pinned: false,
+            focused_at: 0,
         });
         if self.focused.is_none() {
-            self.focused = Some(window);
+            self.focus(window);
         }
     }
 
     /// Removes `window`; returns its rectangle, relative to the working area, and whether it was
-    /// pinned.
+    /// pinned. The focus goes back to the last one that had it, or else to the one on top.
     pub fn remove(&mut self, window: WindowId) -> Option<(Rect, bool)> {
         let index = self.index(window)?;
         let removed = self.windows.remove(index);
         if self.focused == Some(window) {
-            self.focused = self.windows.last().map(|f| f.window);
+            let last = self.windows.iter().max_by_key(|f| f.focused_at);
+            self.focused = last.map(|f| f.window);
         }
         Some((removed.rect, removed.pinned))
     }
 
-    /// Focuses `window` and puts it on top; returns whether it floats here.
+    /// Focuses `window` and puts it on top, its dialogs aside, which the layout puts over it again;
+    /// returns whether it floats here.
     pub fn focus(&mut self, window: WindowId) -> bool {
         let Some(index) = self.index(window) else {
             return false;
         };
-        let raised = self.windows.remove(index);
+        let mut raised = self.windows.remove(index);
+        self.focuses += 1;
+        raised.focused_at = self.focuses;
         self.windows.push(raised);
         self.focused = Some(window);
         true
+    }
+
+    /// Puts each window right above its parent, `parent_of` it, if that floats here above it; the
+    /// others keep their order. The nearest of its parent's own parents counts when its parent does not
+    /// float here.
+    pub fn keep_over_parents(&mut self, parent_of: impl Fn(WindowId) -> Option<WindowId>) {
+        let has_dialog = |f: &FloatingWindow| parent_of(f.window).is_some();
+        if !self.windows.iter().any(has_dialog) {
+            return;
+        }
+        let parents = self.parents_here(parent_of);
+        let is_under = |(place, parent): (usize, &Option<usize>)| parent.is_some_and(|p| p > place);
+        if !parents.iter().enumerate().any(is_under) {
+            return;
+        }
+        let mut order = Vec::with_capacity(self.windows.len());
+        let mut is_placed = vec![false; self.windows.len()];
+        // By their parent, the windows that wait for it to be placed.
+        let mut waiting: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+        for (place, parent) in parents.iter().enumerate() {
+            if let Some(parent) = parent.filter(|&parent| !is_placed[parent]) {
+                waiting.entry(parent).or_default().push(place);
+                continue;
+            }
+            let mut next = vec![place];
+            while let Some(place) = next.pop() {
+                is_placed[place] = true;
+                order.push(self.windows[place]);
+                next.extend(waiting.remove(&place).into_iter().flatten().rev());
+            }
+        }
+        // All are there, since no window is above itself.
+        if order.len() == self.windows.len() {
+            self.windows = order;
+        }
+    }
+
+    /// The place in the stack of the nearest window that each has among its parents, `parent_of` it, if one
+    /// floats here.
+    fn parents_here(&self, parent_of: impl Fn(WindowId) -> Option<WindowId>) -> Vec<Option<usize>> {
+        let places = self.windows.iter().enumerate();
+        let places: FxHashMap<WindowId, usize> = places.map(|(i, f)| (f.window, i)).collect();
+        // What was found from each window that does not float here: many dialogs share their parents, and
+        // each of these is walked once.
+        let mut found: FxHashMap<WindowId, Option<usize>> = FxHashMap::default();
+        let parent_here = |f: &FloatingWindow| {
+            let mut passed = Vec::new();
+            let mut at = parent_of(f.window);
+            let place = loop {
+                let Some(window) = at else {
+                    break None;
+                };
+                if let Some(&place) = places.get(&window) {
+                    break Some(place);
+                }
+                if let Some(&place) = found.get(&window) {
+                    break place;
+                }
+                passed.push(window);
+                at = parent_of(window);
+            };
+            found.extend(passed.into_iter().map(|window| (window, place)));
+            place
+        };
+        self.windows.iter().map(parent_here).collect()
     }
 
     /// `window`'s rectangle, relative to the working area.

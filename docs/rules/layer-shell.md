@@ -74,7 +74,7 @@ Concerns: `crates/yuna-core/src/layer_shell`, `crates/yuna-wayland/src/layer_she
 ## Keyboard and pointer
 
 - **`exclusive` on `Top` or `Overlay` takes the keyboard when it shows and keeps it**: a click on a window does not take
-  it. While a layer surface has the keyboard, a menu that asks for a grab is dismissed, as it would get no key. Checked by
+  it. While a layer surface has the keyboard, a menu of another that asks for a grab is dismissed, as it would get no key. Checked by
   `keyboard_interactivity_and_pointer_hit_testing` and `a_menu_does_not_take_the_keyboard_from_an_exclusive_surface`.
 - **`on_demand` has the keyboard once clicked**, until a click elsewhere (a window, a wallpaper, an empty place), a window
   that opens with the focus, or a command that changes the layout. On `Top` and `Overlay` it also has it when it shows and no window is focused:
@@ -83,12 +83,8 @@ Concerns: `crates/yuna-core/src/layer_shell`, `crates/yuna-wayland/src/layer_she
   `a_window_clicked_under_a_launcher_has_the_keyboard_after_it`.
 - **`exclusive` on the two layers under the windows acts as `on_demand`**, as the protocol allows; **`none` never takes
   the keyboard.**
+- **Its menus** follow [the popups' rules](popups.md#those-of-a-layer-surface).
 - **An empty input region lets the pointer through** to what is beneath. Checked by
   `keyboard_interactivity_and_pointer_hit_testing`.
-
-## Not built yet
-
-- **Popups of layer surfaces (`get_popup`)**: M2.13 ([plan](../plan/m2.13-xdg-shell-and-popups.md)), with xdg-shell
-  written anew. Until then such a popup is dismissed at once, so that its client does not wait.
 
 This page was written with M2.21.

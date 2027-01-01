@@ -40,6 +40,7 @@ fn a_client_that_was_frozen_ends_as_one_that_read_everything() {
     let Reach {
         grabs,
         nested_grabs,
+        borrowed,
         dismissals,
         drags,
         drops,
@@ -51,7 +52,7 @@ fn a_client_that_was_frozen_ends_as_one_that_read_everything() {
         touches_that_dismiss,
     } = reach.into_inner();
     println!(
-        "{grabs} popups' grabs, {nested_grabs} nested, {dismissals} dismissed; {drags} drags, \
+        "{grabs} popups' grabs, {nested_grabs} nested, {borrowed} borrowing the keyboard, {dismissals} dismissed; {drags} drags, \
          {drops} dropped; {enters_again} enters again for a keymap; all ended {ends} times; \
          {withheld} steps withheld; {pinches} pinches, {cancels} touches cancelled, \
          {touches_that_dismiss} that dismissed popups"
@@ -59,6 +60,7 @@ fn a_client_that_was_frozen_ends_as_one_that_read_everything() {
     for reached in [
         grabs,
         nested_grabs,
+        borrowed,
         dismissals,
         drags,
         drops,

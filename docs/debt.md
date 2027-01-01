@@ -145,6 +145,8 @@ read again.
 - The owner's seat has no pointer headless, and takes no input: its clients' tokens and popup
   grabs carry a keyboard `enter` serial alone, and they start no drag. Its input comes with the
   desktop's libinput, at Stage 2b.
+- A dialog of a pinned window shows under it, when it is not pinned itself: pinned windows are drawn over all the others, and only
+  within each of the two groups does a window stay above its parent. Taken up with the rules per application, at Stage 2c.
 - The modal hint of `xdg-dialog-v1` is read but not used: a modal dialog does not yet keep its
   parent from the focus. Paid at Stage 2c.
 - A sandbox engine shares its listening socket with Yuna (`security_context.rs`), and could make it
@@ -201,8 +203,9 @@ read again.
   protocol modules follow
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));
   wayland 1.26 applies only what the child committed
-  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, larger than the buffer that it
-  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window. And a
+  ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, out of the buffer that it
+  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window;
+  [the rule that a commit is judged before it applies](rules/protocol-modules.md) takes this exception until M2.16. And a
   synchronised subsurface whose parent is destroyed stays synchronised without a parent, so its
   commits never apply until it is attached again (`compositor/handlers.rs:549`), where Yuna's
   queue makes it a root
@@ -757,14 +760,15 @@ paid in the milestone that rewrites its module, which turns its tests to `pass`.
   what is beneath once its subsurface moves away. Kept: a finger [stays with its surface](rules/touch.md#a-finger).
 - **Buffers before the first configure.** WLCS attaches a buffer before the first configure, which
   xdg-shell forbids, and Yuna, through Smithay, refuses it. Yuna's patch of WLCS repairs the two
-  places that blinded the pointer's and the popups' tests; two others stay, by the owner's choice.
+  places that blinded the pointer's and the popups' tests, and since M2.13 those of the popups of layer surfaces; two
+  others stay, by the owner's choice.
   They fail the tests that map a window again (`*_unmapped_and_remapped`, but two, below) and those
   of the interactive move and resize (`XdgToplevelStableTest`). Looked at again at Stage 2c, with
   Yuna's interactive move.
 - **Layer surfaces: a buffer before the first configure.** `LayerSurfaceLayerTest`'s 27 tests attach
   one at once, which the protocol forbids; Yuna ends the client. The order of the layers is held by
   Yuna's own test, `visual_z_order_across_all_four_layers_and_fullscreen`. Kept.
-- **Popups: a serial Yuna refuses.** Four tests ask a grab with their last serial, a button's
+- **Popups: a serial Yuna refuses.** Eight tests ask a grab with their last serial, a button's
   release. xdg-shell names the press of a button or of a key; Yuna takes the keyboard's `enter` too,
   and no release (`*popup_gets_done_event*`, `*popups_get_done_events*`,
   `grabbed_popup_gets_keyboard_focus`, `does_not_get_popup_done_event_before_button_press`). Kept.
@@ -823,9 +827,6 @@ Yuna's code were not traced, but where one is named.
   `maximized_xdg_toplevel_is_shrunk_for_exclusive_zone`; that a bar shrinks the tiled windows is held
   by `top_bar_reserves_working_area_and_fullscreen_covers_it`. Kept: the seat opens its windows
   floating by the owner's choice (ADR-0149).
-- **The popups of layer surfaces** are dismissed at once: 84 tests, `simple_popup_positioned_correctly`,
-  `layer_shell_popup_placed_correctly` and `LayerShellPopup/XdgPopupTest`. Paid at M2.13 (xdg-shell and
-  popups).
 - **Selections.** A selection set with serial 0 by a client without the keyboard is not offered to
   the focused client (`CopyCutPaste`, `PrimarySelection`,
   `copy_from_primary_selection_client_reaches_clipboard`). WLCS says its test works only "while Mir
@@ -1217,7 +1218,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - Beside a surface its viewport crops, or hidden behind another window, the scene may damage one
   column of pixels too many: drawn for nothing, never wrong. Accepted.
 - The scene is fed no colour description: every surface is taken as sRGB. Paid
-  at Stage 5.
+  at Stage 5. A video's coding shares its place in the scene's table with the description: a batch that then changes both on one
+  node passes through a pair that nobody asked, which a full table would refuse if other nodes share
+  the old one, the node no longer drawn. To set at once by then.
 - The scene trusts the core with the lock: a client's node the core puts under a group marked
   shown while locked shows while locked. The scene refuses only a client's node marked so itself
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md)).
@@ -1305,7 +1308,7 @@ and Yuna drawing with it
 - Videos' pipelines that fail to compile are tried three times in all, so in two frames after the first failure, or in one refresh if two outputs show a video; then videos
   are missing until the GPU is opened again. And a still video is not tried again until its output is drawn. Never seen: it takes a GPU short of memory for a few megabytes.
 - A film in `P010` shows without its wide colours nor its HDR: Yuna applies its matrix alone, and reads its pixels as sRGB's. KWin takes such a film for BT.2020 in PQ,
-  and converts it. Paid at Stage 5, with the conversions, or with `color-representation` for what its client says.
+  and converts it. Paid at Stage 5, with the conversions.
 - On one GPU, Yuna's drawing starts after what clients gave the GPU before it: a frame comes as late as
   they are slow ([measurements](measurements.md)). Mesa refuses Yuna a higher priority without a
   privilege (ADR-0226). Agents' Yunas stay so, by ADR-0135; the session's is weighed at Stage 2b.

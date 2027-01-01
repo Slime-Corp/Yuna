@@ -2,7 +2,7 @@
 
 use yuna_types::{ClientId, SurfaceId};
 
-use crate::{Event, On, Seat, Space, Stamp, Target};
+use crate::{Event, KeyboardTarget, On, Seat, Space, Stamp, Target};
 
 /// A drag, named by the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -33,6 +33,9 @@ pub struct PopupRequest {
     pub parent: SurfaceId,
     /// The main surface of its window.
     pub root: SurfaceId,
+    /// Whether the keyboard goes to the popup though its root does not have it, as from a bar, which takes
+    /// none: it goes back to where it was once the popups close.
+    pub borrows_keyboard: bool,
     /// Their client.
     pub client: ClientId,
     /// The serial it names.
@@ -79,12 +82,23 @@ pub(crate) struct Drag {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Popups {
     pub root: SurfaceId,
+    /// Where the keyboard was asked to be as they took it from there; none when they are to have it from
+    /// their root alone.
+    pub borrowed_from: Option<Option<KeyboardTarget>>,
     pub client: ClientId,
     /// What the last grab given named: the same shows that another popup answers the same action,
     /// though the keyboard entered the popup since.
     pub serial: u32,
     /// One at least, each opened on the one before.
     pub stack: Vec<SurfaceId>,
+}
+
+impl Popups {
+    /// Whether they have the keyboard while it is asked to be on `wanted`.
+    pub(crate) fn have_keyboard(&self, wanted: Option<KeyboardTarget>) -> bool {
+        wanted.is_some_and(|wanted| wanted.surface == self.root)
+            || self.borrowed_from == Some(wanted)
+    }
 }
 
 impl Seat {
@@ -267,6 +281,7 @@ impl Seat {
             }
             self.popups = Some(Popups {
                 root: request.root,
+                borrowed_from: request.borrows_keyboard.then_some(self.wanted),
                 client: request.client,
                 serial: request.serial,
                 stack: vec![request.popup],
@@ -282,24 +297,29 @@ impl Seat {
     }
 
     /// Whether the request answers the user: it names the last button pressed or finger put down, if it
-    /// was on the popup's window, wherever the keyboard is; or, on the window that has the keyboard, the
-    /// keyboard's `enter`, the last key pressed, or what the popups that grab the seat named.
+    /// was on the popup's window, wherever the keyboard is; or, on the window that has the keyboard, itself or
+    /// by its popups, the keyboard's `enter`, the last key pressed, or what the popups that grab the seat
+    /// named. A popup that would borrow the keyboard names a press that no key followed: it would take the
+    /// next ones from who types elsewhere since.
     fn serial_opens_popup(&self, request: &PopupRequest) -> bool {
+        let popups = self.popups.as_ref();
         let has_keyboard = self
             .wanted
-            .is_some_and(|wanted| wanted.surface == request.root);
+            .is_some_and(|wanted| wanted.surface == request.root)
+            || popups.is_some_and(|it| it.root == request.root && it.have_keyboard(self.wanted));
         let entered = self
             .focus
             .is_some_and(|focus| focus.client == request.client)
             && self.entered_with == Some(request.serial);
-        let popups = self.popups.as_ref();
         let named_before =
             popups.is_some_and(|it| it.root == request.root && it.serial == request.serial);
         let key_pressed = self
             .actions
             .last_key_press()
             .is_some_and(|key| (key.serial, key.client) == (request.serial, request.client));
-        let pressed = self.last_press == Some((request.serial, request.root));
+        let takes_it = request.borrows_keyboard && !has_keyboard;
+        let pressed = self.last_press == Some((request.serial, request.root))
+            && !(takes_it && self.actions.typed_since(request.serial, request.client));
         pressed || (has_keyboard && (entered || key_pressed || named_before))
     }
 
