@@ -1,6 +1,7 @@
 # Runs the test machine (docs/rules/test-machine.md): a virtual machine with a screen that the kernel plays,
-# a real login, a keyboard and a mouse. A workflow of its own: it runs none of Yuna's code yet, so it is
-# started by a change of the machine itself, of the flake that holds its nixpkgs, and each week. Actions are
+# a real login, a keyboard and a mouse. A workflow of its own: of Yuna it runs the calls to the display alone,
+# so it is started by a change of that crate, of the workspace's manifest and lock file, which its build reads, of the
+# machine itself, of the flake that holds its nixpkgs, and each week. Actions are
 # pinned to commit SHAs, their release in a comment.
 name: Desktop tests
 
@@ -11,6 +12,9 @@ on:
       - "desktop-tests/**"
       - "scripts/desktop-tests.sh"
       - ".github/workflows/desktop-tests.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/yuna-kms/**"
       - "flake.nix"
       - "flake.lock"
   pull_request:
