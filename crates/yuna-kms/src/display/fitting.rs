@@ -49,7 +49,8 @@ impl<K: Kernel> Held<K> {
     }
 
     fn most_that_fits(&mut self, mut found: Vec<Found>) -> Vec<Wanted> {
-        while !found.is_empty() {
+        // Another program may take the display meanwhile: nothing is known of what fits then.
+        while !found.is_empty() && !self.away {
             if self.fits(&found) {
                 return found.into_iter().map(|one| one.wanted).collect();
             }
@@ -88,10 +89,11 @@ impl<K: Kernel> Held<K> {
             mode: one.mode,
             picture: one.picture,
         });
-        let mut drives = self.drives_beside(None);
+        let mut drives = self.drives_beside(&connectors);
         drives.extend(more);
         let test = Commit::Test { may_go_dark: true };
-        match self.change(Scope::All, &drives, test) {
+        let done = self.change(Scope::All, &drives, test);
+        match self.note(done) {
             Ok(()) => {
                 self.planned = connectors.into_iter().zip(ways).collect();
                 true
@@ -137,8 +139,13 @@ impl<K: Kernel> Held<K> {
         choose(&reach?, &mut taken).then_some(taken)
     }
 
-    /// Every free CRTC that can drive `connector`, with each primary plane that it can show.
+    /// Every free CRTC that can drive `connector`, with each primary plane that it can show; the one that it has, if it
+    /// is driven already.
     fn ways_of(&self, connector: ConnectorId) -> Option<Vec<Way>> {
+        let mut driven = self.driven.values().filter(|driven| !driven.unplugged);
+        if let Some(driven) = driven.find(|driven| driven.drive.connector == connector) {
+            return Some(vec![driven.drive.way().1]);
+        }
         let encoders = self.kernel.connector(connector, false).ok()?.encoders;
         let reach = encoders
             .iter()
@@ -166,6 +173,10 @@ impl<K: Kernel> Held<K> {
     /// Opens output `id` on the monitor wanted: it is lit, black.
     pub(super) fn open(&mut self, id: OutputId, wanted: &Wanted) -> Result<Identity, Refused> {
         let (connector, monitor, modes) = self.find(&wanted.monitor)?;
+        let mut driven = self.driven.values();
+        if driven.any(|driven| driven.drive.connector == connector) {
+            return Err(Refused("its monitor is driven already".to_owned()));
+        }
         let at = monitor.modes.iter().position(|mode| *mode == wanted.mode);
         let mode = modes[at.ok_or_else(no_such_mode)?];
         let planned = self
@@ -190,6 +201,7 @@ impl<K: Kernel> Held<K> {
         };
         let driven = Driven {
             drive,
+            identity: monitor.identity.clone(),
             light: Light::Dark,
             wanted: None,
             restarted: false,
@@ -198,9 +210,12 @@ impl<K: Kernel> Held<K> {
             back: false,
         };
         self.driven.insert(id, driven);
+        let changed = self.changed;
         if let Err(why) = self.light(id) {
             self.driven.remove(&id);
             self.forget(drive.picture);
+            // The core is told by this refusal: asked to look again, it would ask for the same, without end.
+            self.changed = changed || self.driven.values().any(|driven| driven.unplugged);
             return Err(refused("the kernel does not light it")(why));
         }
         Ok(monitor.identity)
@@ -221,17 +236,21 @@ impl<K: Kernel> Held<K> {
             return Err(Refused("its monitor is not driven".to_owned()));
         };
         let old = driven.drive;
-        let picture = self.picture(&mode)?;
+        // The picture that it has serves at another rate.
+        let is_resized = mode.size() != old.mode.size();
+        let other = is_resized.then(|| self.picture(&mode)).transpose()?;
         let asked = Drive {
             mode,
-            picture,
+            picture: other.unwrap_or(old.picture),
             ..old
         };
-        let mut drives = self.drives_beside(Some(id));
+        let mut drives = self.drives_beside(&[old.connector]);
         drives.push(asked);
         let test = Commit::Test { may_go_dark: true };
         let done = self.change(Scope::All, &drives, test);
-        self.forget(picture);
+        if let Some(picture) = other {
+            self.forget(picture);
+        }
         done.map_err(refused("the kernel refuses the mode"))
     }
 
@@ -241,20 +260,25 @@ impl<K: Kernel> Held<K> {
         let Some(driven) = self.driven.get_mut(&id) else {
             return Ok(());
         };
+        let old = driven.drive.mode;
         driven.wanted = Some(mode);
         if driven.light == Light::Lit {
             driven.light = Light::Doubtful;
         }
         let mode = self.kernels(name, mode)?;
-        let picture = self.picture(&mode)?;
+        // What it shows stays there at another rate.
+        let is_resized = mode.size() != old.size();
+        let picture = is_resized.then(|| self.picture(&mode)).transpose()?;
         let Some(driven) = self.driven.get_mut(&id) else {
             return Ok(());
         };
-        let before = std::mem::replace(&mut driven.drive.picture, picture);
+        let before = picture.map(|new| std::mem::replace(&mut driven.drive.picture, new));
         (driven.drive.mode, driven.wanted) = (mode, None);
         let done = self.light(id);
         // Shown no more, or kept by the plane that shows it still.
-        self.forget(before);
+        if let Some(before) = before {
+            self.forget(before);
+        }
         done.map_err(refused("the kernel refuses the mode"))
     }
 

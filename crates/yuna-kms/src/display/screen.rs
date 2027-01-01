@@ -91,7 +91,7 @@ impl<K: Kernel> MonitorScreen<K> {
 
     /// Hears of the flips that came, at `now`, and gives up those that did not in time.
     fn hear(&mut self, card: &mut Held<K>, now: Duration) {
-        card.hear(self.id);
+        card.hear(Some(self.id));
         let Some(driven) = card.driven.get_mut(&self.id) else {
             return;
         };
@@ -208,6 +208,12 @@ impl<K: Kernel> Screen for MonitorScreen<K> {
 
     fn timing(&self) -> &Timing {
         &self.timing
+    }
+
+    fn is_dark(&self) -> bool {
+        let card = self.card.borrow();
+        let driven = card.driven.get(&self.id);
+        !card.away && driven.is_some_and(|driven| driven.light == Light::Dark)
     }
 
     fn test(&self, mode: Mode) -> Result<(), Refused> {

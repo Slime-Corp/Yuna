@@ -296,6 +296,11 @@ numbers! {
 }
 
 impl ModeInfo {
+    /// The size of its pictures, in pixels.
+    pub fn size(&self) -> (u16, u16) {
+        (self.hdisplay, self.vdisplay)
+    }
+
     /// The same bytes as the kernel reads, for the blob that a CRTC's `MODE_ID` points to.
     pub fn to_bytes(&self) -> [u8; size_of::<ModeInfo>()] {
         let mut bytes = [0; size_of::<ModeInfo>()];

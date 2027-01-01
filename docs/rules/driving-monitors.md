@@ -14,8 +14,9 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
   meanwhile is refused as busy, and nothing says whether the monitor was lit. Debt until [M2.36](../plan/m2.36-frames-on-a-real-screen.md) gives the display its own thread: the
   loop stands still for it, a second or more.
 - **What is wanted of all the monitors is tested in one request**, beside what is driven already: a card may take two modes and not both. Refused,
-  less is tried: each monitor at the same size near 60 Hz, then the same without the last one, down to one. What is driven already stays as it is. Checked by
-  `a_set_that_does_not_fit_goes_down_the_ladder`.
+  less is tried: each monitor at the same size near 60 Hz, then the same without the last one, down to one. What is driven already stays as it is. So is one asked that is dark, which
+  keeps its CRTC. What the core does of the answer is [its own page's](monitors-as-outputs.md). Checked by
+  `a_set_that_does_not_fit_goes_down_the_ladder` and `a_dark_monitor_is_asked_what_it_can_have`.
 - **A CRTC is found for all the monitors together**: not every one can drive every connector, and the first come would take the only one that another can use. Checked by
   `each_monitor_has_a_crtc_that_can_drive_it`.
 - **A monitor that left is looked for before the whole state is set**: the kernel may refuse all of it for a connector that is gone. Checked by
@@ -37,6 +38,9 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
 - **Once it is back, what the kernel takes is lit, in the order of the outputs**, and the others have their frames refused: one that fits no more must not
   keep all dark. Checked by `a_display_that_is_back_with_room_for_less`.
 - **A link that fails is made again when the kernel tells of a change**: it turns the monitor dark and leaves it so. Checked by `a_link_that_failed_is_made_again`.
+- **Whatever may change what can be driven is told once**, for the core to ask again: a connector that changed, a refusal, the display that is back. A monitor refused as it is opened is
+  not: the core has its answer, and would ask the same without end.
+- **At another rate, a monitor keeps its picture**: nothing else would draw it again. Checked by `a_monitor_keeps_its_picture_at_another_rate`.
 - **What is made is let go of**: a buffer's handle once its framebuffer exists, a mode's blob once it is committed, a framebuffer once its monitor shows
   another. Checked by `a_display_leaves_nothing_behind`.
 - **The played kernel refuses what a real one does**, as read in the kernel's code, and the strictest driver's way where they differ. The same steps run on it and, in

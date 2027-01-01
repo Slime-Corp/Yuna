@@ -320,6 +320,7 @@ impl Device {
             settling: BTreeMap::new(),
             orders: Orders::default(),
         };
+        // Each kind has its own hundred, as a card has 32 CRTCs at most and Yuna is tried on no more connectors.
         let numbers = |first: u32, count: usize| (first..).take(count).enumerate();
         for (_, id) in numbers(30, crtcs) {
             // The kernel counts a CRTC's refreshes on 32 bits, and is not to be trusted to begin at 0.
@@ -337,10 +338,10 @@ impl Device {
             });
             device.declare(id, of_a_crtc());
         }
-        for (at, id) in numbers(10, connectors) {
+        for (at, id) in numbers(100, connectors) {
             device.connectors.push(ConnectorNow {
                 id: ConnectorId(id),
-                encoder: EncoderId(id + 10),
+                encoder: EncoderId(id + 100),
                 reach: Crtcs(u32::MAX >> (32 - crtcs)),
                 name: format!("DP-{}", at + 1),
                 monitor: None,
@@ -348,7 +349,7 @@ impl Device {
             });
             device.declare(id, of_a_connector());
         }
-        for (at, id) in numbers(40, 2 * crtcs) {
+        for (at, id) in numbers(300, 2 * crtcs) {
             let primary = at % 2 == 0;
             device.planes.push(PlaneNow {
                 id: PlaneId(id),
@@ -897,6 +898,11 @@ impl Player {
         let mut device = self.device.borrow_mut();
         let crtc = device.crtc_of(connector);
         crtc.map_or_else(Vec::new, |crtc| crtc.shown.clone())
+    }
+
+    /// How many events are to come or wait to be read: a real file stays readable until they are.
+    pub fn unread(&self) -> usize {
+        self.device.borrow().events.len()
     }
 
     /// How many blobs, buffers and framebuffers the file still holds: what a compositor that forgets some leaks.

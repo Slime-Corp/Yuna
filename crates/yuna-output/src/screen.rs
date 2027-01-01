@@ -22,7 +22,8 @@
 //!
 //! A backend either makes the screens that it is asked for ([`Backend::open`]), or has those of the monitors that are
 //! plugged in ([`Backend::monitors`]), each opened by its name ([`Backend::open_on`]). Several monitors are asked for
-//! together first ([`Backend::fitting`]): a card may drive each of them, and not all at once.
+//! together first ([`Backend::fitting`]): a card may drive each of them, and not all at once. When one comes or leaves,
+//! or can no more be driven as it is, the backend wakes the core, which asks it all of this again ([`Backend::changed`]).
 //!
 //! # What the core holds, whatever the backend
 //!
@@ -47,10 +48,21 @@ pub trait Backend: fmt::Debug {
     fn open(&mut self, id: OutputId, mode: Mode, now: Duration)
     -> Result<Box<dyn Screen>, Refused>;
 
-    /// The file that is readable when a screen may have news at a time that it did not give; none for a backend that has
-    /// no such file.
+    /// The file that is readable when a screen may have news at a time that it did not give, or when the monitors
+    /// changed; none for a backend that has no such file.
     fn file(&self) -> Option<BorrowedFd<'_>> {
         None
+    }
+
+    /// Whether its screens are monitors: [`Backend::open`] then makes none.
+    fn has_monitors(&self) -> bool {
+        false
+    }
+
+    /// Whether the monitors plugged in, or what of them can be driven, may have changed since it was last asked. Never
+    /// while another program has the display: the answer waits until it is back.
+    fn changed(&mut self) -> bool {
+        false
     }
 
     /// The monitors plugged in, looked at anew; none for a backend that makes its screens.
@@ -59,7 +71,8 @@ pub trait Backend: fmt::Debug {
     }
 
     /// What can be driven of `wanted` and of the screens open already, all at once: all of it if it can, else less, in
-    /// the same order.
+    /// the same order. `wanted` may name the monitor of an open screen, one that is dark ([`Screen::is_dark`]), to know
+    /// what it can be driven at instead; the other screens stay as they are.
     fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
         wanted
     }
@@ -102,6 +115,11 @@ pub trait Screen: fmt::Debug {
 
     /// When a frame would show on it, as it is driven now.
     fn timing(&self) -> &Timing;
+
+    /// Whether its monitor shows nothing, as it cannot be driven as it was asked: each frame is refused.
+    fn is_dark(&self) -> bool {
+        false
+    }
 
     /// Whether it can be driven at `mode`: asked before anything changes.
     fn test(&self, mode: Mode) -> Result<(), Refused>;

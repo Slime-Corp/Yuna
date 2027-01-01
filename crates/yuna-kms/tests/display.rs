@@ -218,8 +218,13 @@ fn a_display_taken_back_then_given_again() {
     bench.player.take_back(false);
     assert_eq!(bench.give(&mut all[0], false), Err(NotShown::Away));
     assert_eq!(bench.woken(), 0);
+    assert!(!bench.display.changed());
     bench.display.come_back();
     assert!(bench.woken() > 0);
+    assert!(
+        bench.display.changed(),
+        "one may have been refused meanwhile"
+    );
     assert_eq!(bench.player.state(), ours);
     for opened in &mut all {
         let now = bench.now();
@@ -309,7 +314,7 @@ fn a_monitor_unplugged_while_another_changes_mode() {
     assert_eq!(all[1].screen.timing().period(), mode.period());
 
     bench.display.look_again();
-    assert_eq!(bench.woken(), 1);
+    assert!(bench.woken() > 0);
     assert_eq!(all[0].screen.news(bench.now()), Some(News::Lost));
     assert_eq!(all[0].screen.news(bench.now()), None);
     assert!(is_refused(bench.give(&mut all[0], false)));
@@ -369,7 +374,10 @@ fn a_mode_that_the_kernel_refuses() {
 /// A mode whose picture cannot be made is refused as one that the kernel refuses: the frames are, until it can.
 #[test]
 fn a_mode_without_memory_for_its_picture() {
-    let mut bench = Bench::new(vec![monitor(&[60, 240]), monitor(&[60])]);
+    let mut two_sizes = PlayedMonitor::new(1920, 1080, &[60]);
+    let small = PlayedMonitor::new(1280, 720, &[240]);
+    two_sizes.modes.extend(small.modes);
+    let mut bench = Bench::new(vec![Some(two_sizes), monitor(&[60])]);
     let mut all = bench.open_all();
     let fast = bench.wanted(1)[0].mode;
     bench.is_out_of_memory.set(true);
@@ -452,6 +460,57 @@ fn a_set_that_does_not_fit_goes_down_the_ladder() {
     let mut second = bench.try_open(2, &slow[1]).expect("it opens");
     bench.show(&mut first);
     bench.show(&mut second);
+}
+
+/// A monitor refused as it is driven is dark, and the core is told to ask what it can have instead, its own CRTC
+/// included; not while another program has the display.
+#[test]
+fn a_dark_monitor_is_asked_what_it_can_have() {
+    let mut bench = Bench::new(vec![monitor(&[240, 60]), monitor(&[240, 60])]);
+    let (fast, slow) = (bench.wanted(0), bench.wanted(1));
+    let mut all = bench.open_all();
+    assert!(!bench.display.changed());
+    bench.player.give_at_most(Some(2_080 * 1_120 * 300 / 1_000));
+    bench.player.break_link("DP-1");
+    bench.display.look_again();
+    assert!(bench.woken() > 0);
+    let are_dark = [all[0].screen.is_dark(), all[1].screen.is_dark()];
+    assert_eq!(are_dark, [false, true]);
+
+    bench.player.take_back(true);
+    assert_eq!(bench.give(&mut all[0], false), Err(NotShown::Away));
+    assert!(!all[1].screen.is_dark(), "nothing is known of it");
+    assert!(!bench.display.changed());
+    bench.player.take_back(false);
+    bench.display.come_back();
+    assert!(bench.display.changed());
+    assert!(!bench.display.changed(), "it is told once");
+
+    assert!(all[1].screen.is_dark());
+    assert_eq!(bench.display.fitting(fast[1..].to_vec()), slow[1..]);
+    let (now, last) = (bench.now(), all[1].last);
+    all[1].screen.set_mode(slow[1].mode, now, last);
+    assert!(!all[1].screen.is_dark());
+    bench.show(&mut all[0]);
+    bench.show(&mut all[1]);
+    assert!(
+        bench.try_open(3, &slow[1]).is_err(),
+        "it has an output already"
+    );
+}
+
+/// Another rate leaves the picture where it is; another size needs another.
+#[test]
+fn a_monitor_keeps_its_picture_at_another_rate() {
+    let mut bench = Bench::new(vec![monitor(&[240, 60])]);
+    let slow = bench.wanted(1)[0].mode;
+    let mut all = bench.open_all();
+    let before = bench.player.shown("DP-1").last().expect("a picture").1;
+    let (now, last) = (bench.now(), all[0].last);
+    all[0].screen.set_mode(slow, now, last);
+    bench.show(&mut all[0]);
+    let after = bench.player.shown("DP-1").last().expect("a picture").1;
+    assert_eq!(after, before);
 }
 
 /// A card with fewer CRTCs than monitors drives as many as it can, and says so of the others.
@@ -641,6 +700,19 @@ fn a_flip_read_unexpectedly_is_told() {
         let told = all[0].screen.news(bench.now());
         assert!(matches!(told, Some(News::Shown { .. })), "{told:?}");
     }
+}
+
+/// The flip of an output closed since is read all the same, or the display's file would wake the core for ever.
+#[test]
+fn a_flip_of_no_screen_is_read() {
+    let mut bench = Bench::new(vec![monitor(&[60])]);
+    let mut all = bench.open_all();
+    bench.give(&mut all[0], true).expect("it takes the frame");
+    drop(all);
+    bench.pass(100 * MS);
+    assert_eq!(bench.player.unread(), 1);
+    assert!(!bench.display.changed());
+    assert_eq!(bench.player.unread(), 0);
 }
 
 /// At rest, a monitor has no news to come, and nobody is woken. What it was given when nobody asked wakes no more.
