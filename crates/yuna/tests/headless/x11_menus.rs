@@ -11,8 +11,9 @@
 
 use std::time::{Duration, Instant};
 
-use x11rb::protocol::xproto::Window;
+use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt, Window};
 use yuna_clock::ClockMode;
+use yuna_core::rest::Source;
 use yuna_core::{CaptureSize, CaptureTarget, Compositor, DrawnX11Menu, OutputMode};
 use yuna_ipc::{Caller, Command};
 use yuna_motion::Settings;
@@ -20,7 +21,8 @@ use yuna_types::{Direction, OutputId};
 
 use crate::x11_client::{Image, WindowSpec, X11Client, step};
 use crate::x11_windows::{
-    X11Seat, area_reference, button_press_at, capture_until, largest_difference, open_drawn, wait,
+    X11Seat, area_reference, at_1, at_1_5, button_press_at, capture_until, largest_difference, off,
+    open_drawn, rest, wait,
 };
 
 /// The tile's corner in X11 pixels, from its output's X11 corner, at S = 1.5.
@@ -176,6 +178,56 @@ fn an_x11_menu_past_the_edge_shows_on_the_output_beside() {
         pixels.iter().all(|&level| level == 255),
         "the menu shows beside"
     );
+}
+
+/// A menu that shows on its window's output alone wakes no other as its client draws it: each wake draws. One that
+/// went past the edge and shrinks leaves the output beside.
+#[test]
+fn an_x11_menu_wakes_the_output_beside_only_if_it_shows_or_showed_there() {
+    let modes = [at_1_5(), at_1()];
+    let mut seat = X11Seat::new("menu-wakes", &modes, ClockMode::Manual, off());
+    let at_one = seat.outputs[1];
+    let client = seat.client();
+    let (client, _, _, _) = open_drawn(&mut seat.compositor, client, &WindowSpec::named("menus"));
+    let spec = WindowSpec::menu("inside", 400, 174, 300, 240);
+    let (mut client, menu, _) = open_menu(&mut seat.compositor, client, &spec);
+    rest(&mut seat);
+    let before = seat.compositor.rest_counts();
+    let drawn = seat.compositor.counters().frames_drawn;
+    for level in [255, 0, 255, 0] {
+        let image = Image {
+            width: 300,
+            height: 240,
+            pixels: vec![[level; 3]; 300 * 240],
+        };
+        (client, ()) = step(&mut seat.compositor, client, move |client| {
+            client.draw(menu, &image)
+        });
+        rest(&mut seat);
+    }
+    let drawn = seat.compositor.counters().frames_drawn - drawn;
+    let counts = seat.compositor.rest_counts().since(&before);
+    assert!(drawn >= 4, "{drawn}");
+    assert_eq!(
+        counts.whole.wakes_by(Source::ClockRefresh),
+        drawn,
+        "{counts:?}"
+    );
+
+    let spec = WindowSpec::menu("past", (X11_SECOND_OUTPUT - 100) as i16, 474, 300, 240);
+    let (client, menu, _) = open_menu(&mut seat.compositor, client, &spec);
+    drawn_menu(&mut seat.compositor, at_one, menu);
+    let (_client, ()) = step(&mut seat.compositor, client, move |client| {
+        let narrow = ConfigureWindowAux::new().width(80);
+        let asked = client.connection.configure_window(menu, &narrow);
+        asked.map_err(|error| error.to_string())?;
+        client.draw(menu, &Image::menu(80, 240))
+    });
+    rest(&mut seat);
+    assert!(seat.compositor.drawn_x11_menus(at_one).is_empty());
+    let empty = pixels_until(&mut seat, at_one, (0, 320, 130, 150), |_| true);
+    let (pixels, _) = empty.as_chunks::<3>();
+    assert!(pixels.iter().all(|pixel| *pixel == pixels[0]), "it left");
 }
 
 #[test]

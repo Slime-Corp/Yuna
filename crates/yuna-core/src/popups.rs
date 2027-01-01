@@ -115,8 +115,8 @@ impl State {
         self.tell_surface_preferred_scale(popup, popup);
         // Its surface may wait for a frame callback asked before it was this popup's.
         if self
-            .toplevels
-            .get(&root.id())
+            .windows
+            .get(&id_of(&root))
             .is_some_and(Toplevel::is_unseen)
         {
             self.hidden_window_may_wait(&root);
@@ -212,7 +212,7 @@ impl State {
         if reactive.peek().is_none() {
             return;
         }
-        let toplevel = root.raw().and_then(|root| self.toplevels.get(root));
+        let toplevel = self.windows.get(root);
         let goes = toplevel.is_some_and(|toplevel| {
             let place = toplevel.shown_on.zip(toplevel.window);
             place.is_none_or(|(output, window)| self.placed_in_view(output, window).is_none())
@@ -279,7 +279,7 @@ impl State {
 
     /// The output that the window or the layer surface `root` is on.
     fn output_of_root(&self, root: &ObjectId) -> Option<OutputId> {
-        match root.raw().and_then(|root| self.toplevels.get(root)) {
+        match self.windows.get(root) {
             Some(toplevel) => toplevel.shown_on,
             None => self.layer_shell.output_of(root),
         }
@@ -338,7 +338,7 @@ impl State {
         let parent = parent.and_then(|parent| self.wl_surface_of(parent));
         let asked = parent.and_then(|parent| {
             let surfaces = (popup, &parent, &root);
-            let borrows_keyboard = !self.toplevels.contains_key(&root.id());
+            let borrows_keyboard = !self.windows.contains(&id_of(&root));
             self.ask_popup_grab(surfaces, borrows_keyboard, serial.into())
         });
         match asked {
@@ -376,7 +376,7 @@ impl State {
     /// root that is not shown, or a parent popup that is closed.
     fn place_popup(&self, root: &ObjectId, parent: &ObjectId, popup: &ObjectId) -> Option<Place> {
         let area = self.output_area(root);
-        let window = root.raw().and_then(|root| self.toplevels.get(root)?.window);
+        let window = self.windows.get(root).and_then(|toplevel| toplevel.window);
         // A window shown on no output has nothing to keep its popups within.
         if area.is_none() && window.is_none() {
             return None;
@@ -412,7 +412,7 @@ impl State {
     /// The output that shows the window or the layer surface `root`, from its window geometry's corner; none
     /// while none does.
     fn output_area(&self, root: &ObjectId) -> Option<Place> {
-        match root.raw().and_then(|root| self.toplevels.get(root)) {
+        match self.windows.get(root) {
             Some(toplevel) => self.window_output_area(toplevel.window?, toplevel.shown_on),
             None => self.layer_output_area(root),
         }
@@ -515,7 +515,7 @@ impl State {
     pub(crate) fn check_popups_and_keyboard(&self) -> Result<(), String> {
         self.popups.check()?;
         for root in self.popups.roots() {
-            let window = root.raw().and_then(|root| self.toplevels.get(root));
+            let window = self.windows.get(root);
             let is_mapped = window.is_some_and(|toplevel| toplevel.window.is_some());
             if !is_mapped && self.layer_shell.shown_at(root).is_none() {
                 return Err(format!(

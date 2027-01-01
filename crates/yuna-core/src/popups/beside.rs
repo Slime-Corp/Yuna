@@ -111,7 +111,7 @@ impl State {
         if self.is_locked() {
             return None;
         }
-        if let Some(toplevel) = root.raw().and_then(|root| self.toplevels.get(root)) {
+        if let Some(toplevel) = self.windows.get(root) {
             let output = toplevel.shown_on?;
             let rect = self.placed_in_view(output, toplevel.window?)?;
             return Some((output, (rect.x, rect.y)));

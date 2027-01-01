@@ -103,7 +103,7 @@ impl State {
 
     /// An activation of the window of `surface`, asked with a token of this `origin`.
     fn activate_surface(&mut self, surface: &ObjectId, origin: TokenOrigin) {
-        let toplevel = surface.raw().and_then(|raw| self.toplevels.get_mut(raw));
+        let toplevel = self.windows.get_mut(surface);
         let Some(toplevel) = toplevel else {
             tracing::debug!("an activation of a surface that is not a toplevel is ignored");
             return;
@@ -145,8 +145,7 @@ impl State {
     /// token, and it has not had the seat's focus since.
     pub(crate) fn is_urgent(&self, window: WindowId) -> bool {
         self.windows
-            .get(&window)
-            .and_then(|surface| self.toplevels.get(surface))
+            .of(window)
             .is_some_and(|toplevel| toplevel.urgent)
     }
 
@@ -155,8 +154,8 @@ impl State {
         let focused = self
             .layout
             .focused(self.seat_id())
-            .and_then(|window| self.windows.get(&window));
-        if let Some(toplevel) = focused.and_then(|surface| self.toplevels.get_mut(surface)) {
+            .and_then(|window| self.windows.of_mut(window));
+        if let Some(toplevel) = focused {
             toplevel.urgent = false;
         }
     }
@@ -167,10 +166,7 @@ impl State {
         if self.layout.focused(self.seat_id()) == Some(window) {
             return;
         }
-        let toplevel = self
-            .windows
-            .get(&window)
-            .and_then(|surface| self.toplevels.get_mut(surface));
+        let toplevel = self.windows.of_mut(window);
         if let Some(toplevel) = toplevel {
             toplevel.urgent = true;
             tracing::debug!(window = window.0, "window marked urgent");

@@ -73,6 +73,7 @@ mod touch;
 mod viewporter;
 mod virtual_input;
 mod waits;
+mod windows;
 mod wlr_screencopy;
 mod xdg_shell;
 mod xwayland;

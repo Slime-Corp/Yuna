@@ -523,7 +523,7 @@ pub(crate) fn watch(state: &mut State) {
         workspaces: true,
         ..Marks::default()
     };
-    for &window in state.windows.keys() {
+    for window in state.windows.open() {
         if let Some(seat) = state.layout.seat_of_window(window) {
             marks.windows.entry(window).or_default().opened = Some(seat);
         }
@@ -785,10 +785,7 @@ impl Marks {
                 self.build_closed(window, mark, &mut closed, events);
                 continue;
             }
-            let toplevel = state
-                .windows
-                .get(&window)
-                .and_then(|surface| state.toplevels.get(surface));
+            let toplevel = state.windows.of(window);
             let Some(toplevel) = toplevel else {
                 continue;
             };
@@ -962,7 +959,7 @@ impl Marks {
         let now = state
             .layout
             .focused(seat)
-            .filter(|window| state.windows.contains_key(window));
+            .filter(|&window| state.windows.of(window).is_some());
         if now != self.told.focus {
             events.push(Event::Focus { seat, window: now });
             self.told.focus = now;
