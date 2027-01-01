@@ -205,7 +205,8 @@ read again.
   ([ADR-0159](adr/0159-the-boundary-each-modules-surface-state-applied-as-smithay-applies-it.md));
   wayland 1.26 applies only what the child committed
   ([ADR-0161](adr/0161-the-queue-of-commits-wayland-1-26s-content-update-graph.md)). A viewport's source so taken, larger than the buffer that it
-  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window. And a
+  meets, ends its client, which did nothing wrong, as Smithay did too: rare, since a client gives both before it commits the window. Asked of
+  the owner on 2026-12-31: whether [the rule that a commit is judged before it applies](rules/protocol-modules.md) takes this exception until then. And a
   synchronised subsurface whose parent is destroyed stays synchronised without a parent, so its
   commits never apply until it is attached again (`compositor/handlers.rs:549`), where Yuna's
   queue makes it a root
@@ -1200,7 +1201,9 @@ replaces it, and nothing new is built on it that Stage 2 would undo.
 - Beside a surface its viewport crops, or hidden behind another window, the scene may damage one
   column of pixels too many: drawn for nothing, never wrong. Accepted.
 - The scene is fed no colour description: every surface is taken as sRGB. Paid
-  at Stage 5.
+  at Stage 5. A video's coding shares its place in the scene's table with the description: a batch that then changes both on one
+  node passes through a pair that nobody asked, which a full table would refuse if other nodes share
+  the old one, the node no longer drawn. To set at once by then.
 - The scene trusts the core with the lock: a client's node the core puts under a group marked
   shown while locked shows while locked. The scene refuses only a client's node marked so itself
   ([ADR-0199](adr/0199-captures-and-the-lock-in-the-scene-marks-a-filter-a-copy-and-the-roots-own-space.md)).

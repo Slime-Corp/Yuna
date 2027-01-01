@@ -177,8 +177,8 @@
 //!   entry whose content changed carries them, so that the renderer uploads only what changed
 //!   since the generation its texture holds ([`RenderList::upload`]).
 //! - **Colour descriptions interned** (ADR-0186): equal descriptions share one index of one table,
-//!   counted by the nodes that use them; how a video is coded is held there too, so that the other
-//!   entries do not pay for it. A list carries the table as it was at its latch; the latch copies
+//!   counted by the nodes that use them. How a video is coded is held there with its description, the
+//!   two making one pair, so that the other entries do not pay for it. A list carries the table as it was at its latch; the latch copies
 //!   indices and never compares descriptions.
 //! - **No allocation in a warm latch.** A list's storage, the view's records and the latch's
 //!   scratch keep their capacity: a latch of a scene whose shape and changes it has met before
