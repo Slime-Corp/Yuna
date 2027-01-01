@@ -865,6 +865,7 @@ dependencies = [
  "yuna-clock",
  "yuna-config",
  "yuna-core",
+ "yuna-kms",
  "yuna-layout",
  "yuna-seat",
  "yuna-socket",
@@ -894,6 +895,13 @@ name = "yuna-ipc"
 version = "0.1.0"
 dependencies = [
  "yuna-types",
+]
+
+[[package]]
+name = "yuna-kms"
+version = "0.1.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

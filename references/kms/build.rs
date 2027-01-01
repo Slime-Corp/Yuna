@@ -1,5 +1,5 @@
 //! Writes C's own account of what `yuna_kms::uapi` lists, once against the kernel's headers and once against libdrm's
-//! copy of them, compiles both, and links libdrm. A name that a header lacks does not compile.
+//! copy of them, compiles both, and links libdrm and libdisplay-info. A name that a header lacks does not compile.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -40,10 +40,15 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=yuna_account");
 
-    let folder = from_the_shell("YUNA_LIBDRM");
-    println!("cargo:rustc-link-search=native={folder}");
-    println!("cargo:rustc-link-lib=dylib=drm");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,{folder}");
+    for (library, variable) in [
+        ("drm", "YUNA_LIBDRM"),
+        ("display-info", "YUNA_LIBDISPLAY_INFO"),
+    ] {
+        let folder = from_the_shell(variable);
+        println!("cargo:rustc-link-search=native={folder}");
+        println!("cargo:rustc-link-lib=dylib={library}");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{folder}");
+    }
 }
 
 /// An array of numbers in the order that the tests read: each structure's size, then the offset and the size of each of

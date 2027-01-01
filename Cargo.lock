@@ -1065,6 +1065,7 @@ dependencies = [
 name = "yuna-kms"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "rustix",
 ]
 

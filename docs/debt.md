@@ -867,8 +867,9 @@ Yuna's code were not traced, but where one is named.
   or rewriting history, is the owner's decision when it first happens. Kept: a move is tried first in
   a pull request, whose run checks it on the same runner without `main`
   ([CONTRIBUTING](../CONTRIBUTING.md)).
-- The parity script's `full: heap growth a frame` was called worse four times by chance, on `main` on 2026-12-29, in M2.23's pull request on
-  2026-12-30 and in M2.15's on 2026-12-31: 5 bytes a frame for 2 allowed, and passed when run again on the same commit. Its spread on CI's machines is not measured; until
+- The parity script's `full: heap growth a frame` was called worse five times by chance, on `main` on 2026-12-29, in M2.23's pull request on
+  2026-12-30, in M2.15's on 2026-12-31 and in M2.29's on 2027-01-01: 5 bytes a frame for 2 allowed, and passed when run again, the last time
+  on the next commit, a merge of `main`. Its spread on CI's machines is not measured; until
   it is, a CI job that fails on it alone is run again.
 - So was its `scaled: instructions a frame` once, on `main` on 2026-12-29 at `a21ff682`: 229,782 for the baseline's
   226,404, 3,000 allowed, on an AMD EPYC 7763, of which 423 are Yuna's own; it passed when run again. The push before, `5a379c32`, was as bad in

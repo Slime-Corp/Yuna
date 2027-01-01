@@ -34,6 +34,8 @@ The shell gives:
 - `YUNA_LIBXCURSOR`, the folder of nixpkgs' libXcursor, which judges Yuna's reading of the cursor themes in `references/cursor`;
 - `YUNA_LINUX_HEADERS`, the folder of the kernel's `drm.h`, `YUNA_LIBDRM_HEADERS`, libdrm's copy of it, and `YUNA_LIBDRM`, nixpkgs'
   libdrm: they judge Yuna's calls to the display in `references/kms`;
+- `YUNA_LIBDISPLAY_INFO`, nixpkgs' libdisplay-info, which judges Yuna's reading of a monitor's EDID there too, and
+  `YUNA_LIBDISPLAY_INFO_EDIDS`, the real EDIDs of its own tests;
 - `YUNA_WAYLAND_XML` and `YUNA_WAYLAND_PROTOCOLS`, the folders of the protocols' official descriptions, from which
   `yuna-wayland-generator` writes Yuna's code of them;
 - `YUNA_DEV_SHELL`, which `scripts/check.sh` requires;
@@ -382,7 +384,7 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
 2. `format`, `cargo fmt --check`;
 3. `lints`, clippy over every target, warnings as errors, twice: the second time with the
    parity script's canaries (`--features yuna/parity-canary,…`), code no other build compiles; then over the fuzz
-   targets `configuration`, `input`, `input_whole`, `requests` and `wire`, built from the tests' files, and over the projects of `references/`;
+   targets `configuration`, `edid`, `input`, `input_whole`, `requests` and `wire`, built from the tests' files, and over the projects of `references/`;
 4. `map`, `scripts/crate-map.py`: the crate map, `crates/map.toml`, against the code
    ([ADR-0151](docs/adr/0151-the-crate-map-checked-by-rustc-and-a-script-yuna-transitional.md));
 5. `first-tests` and `other-tests`, the build and the tests, in two halves for CI to run on two machines: the
@@ -391,9 +393,9 @@ only <step>` runs one, `scripts/check.sh except <step>...` all the others:
    ([the rule](docs/rules/outputs.md)): `YUNA_PLAYED_SCREENS=1 cargo test -p yuna --test headless <words>` runs some of them so;
 7. `references`, what Yuna writes itself beside the library that judges it, each in a project of its own: `references/wayland`
    gives Yuna's messages and libwayland the same bytes, `references/loop` gives Yuna's event loop and calloop the same
-   scripts, `references/cursor` gives Yuna and libXcursor the same cursor themes, `references/dbus` gives uwui's client of D-Bus and
-   the one that Yuna had the same messages and the same bus, `references/kms` compares Yuna's calls to the display with the
-   kernel's headers ([the rule](docs/rules/independence.md));
+   scripts, `references/dbus` gives uwui's client of D-Bus and the one that Yuna had the same messages and the same bus,
+   `references/cursor` gives Yuna and libXcursor the same cursor themes, `references/kms` compares Yuna's calls
+   to the display with the kernel's headers, and its reading of an EDID with libdisplay-info's ([the rule](docs/rules/independence.md));
 8. `wlcs`, WLCS's tests that `crates/yuna-wlcs/expected.txt` expects to pass, against the
    module built here ([ADR-0149](docs/adr/0149-wlcs-nixpkgs-1-8-1-a-shim-on-the-interface-every-tests-outcome-expected.md));
 9. `rustdoc`, the documentation, `cargo doc`, warnings as errors;
