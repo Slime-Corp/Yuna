@@ -134,6 +134,8 @@ pub enum Unreadable {
     Card,
     /// Each connector.
     Connectors,
+    /// Each monitor's EDID, which the kernel has just replaced.
+    Edids,
 }
 
 /// What the player asked.
@@ -1055,6 +1057,9 @@ impl Kernel for PlayedKernel {
 
     fn blob(&self, id: BlobId) -> Result<Vec<u8>> {
         let device = self.device();
+        if device.orders.unreadable == Some(Unreadable::Edids) {
+            return Err(Errno::NOENT);
+        }
         let blob = device.blobs.get(&id).ok_or(Errno::NOENT)?;
         Ok(blob.bytes.clone())
     }

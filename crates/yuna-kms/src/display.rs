@@ -269,7 +269,13 @@ impl<K: Kernel> Held<K> {
                 // A headset: no desktop is shown on it.
                 "non-desktop" if value != 0 => return Ok(None),
                 "EDID" if value != 0 => {
-                    who = edid::Monitor::read(&self.kernel.blob(BlobId(value as u32))?);
+                    let bytes = self.kernel.blob(BlobId(value as u32));
+                    // The kernel read the monitor again meanwhile, and has another: the connector is not gone.
+                    let bytes = bytes.map_err(|why| match why {
+                        Errno::NOENT => Errno::AGAIN,
+                        why => why,
+                    });
+                    who = edid::Monitor::read(&bytes?);
                 }
                 _ => {}
             }

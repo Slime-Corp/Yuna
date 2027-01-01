@@ -67,14 +67,14 @@ desktop on its own console. `renderD128` is the card on that machine; `ls -l /de
 
 What only a real driver says of `yuna-kms`, before anything is built on it ([M2.31](plan/m2.31-the-kernels-display.md)). Both monitors, plugged in and on,
 show **black** for a minute or so: lit, given frames for 30 s, left at rest, moved through two of their other modes and back, turned off in turn and lit again.
-It ends by itself, 90 s after its start at the latest, and first puts back the settings of the monitors' connectors, the depth of their colours for one, which the
-usual session may not set anew. Should it be cut short, a restart of the machine puts them back.
+It ends by itself, two minutes after its start at the latest, and first puts back the settings of the monitors' connectors, the depth of their colours for one, which
+the usual session may not set anew.
 
 In the usual session, which stays open, build it and find the card:
 
 ```sh
 nix build github:HoneySlatt/Yuna#screens --out-link yuna-screens
-ls -l /dev/dri/by-path            # the graphics card's line that ends in cardN: its N is below, in the place of 1
+grep . /sys/class/drm/card*-*/status      # both monitors must say "connected", on the same card: its number is below, in the place of 1
 ```
 
 Then log in on a text console (Ctrl+Alt+F3) and, in the same folder:
@@ -84,8 +84,9 @@ yuna-screens/bin/screens /dev/dri/card1 --seconds 30 > screens.txt 2>&1
 ```
 
 Change no console while it runs: the desktop would find the display taken. If one was, wait for the end, then switch away and back. The text may not come back by itself once it ends: Ctrl+Alt+F1, or the usual session's own number, brings the desktop back.
-Bring back `screens.txt`, whose last line begins with `sound:` when all went well, and say what each monitor did: black and lit, no signal, a flash, a wrong size. If it says
-`Permission denied`, the console's login did not get the card: bring that back too, and do not try as root.
+Bring back `screens.txt`, whose last line is `sound:` and the names of **both** monitors when all went well, and say what each did: black and lit, no signal, a flash, a wrong size. If it says
+`Permission denied`, the console's login did not get the card: bring that back too, and do not try as root. If a line says
+`it takes too long` or `is not put back`, a restart of the machine puts the monitors' settings back.
 
 ## 5. The tours
 

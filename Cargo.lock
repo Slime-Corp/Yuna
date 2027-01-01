@@ -1060,6 +1060,7 @@ dependencies = [
  "proptest",
  "rustix",
  "tracing",
+ "tracing-subscriber",
  "yuna-output",
  "yuna-types",
 ]

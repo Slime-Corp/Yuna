@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use steps::{Settings, Steps};
-use yuna_kms::Display;
 use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor, Player};
+use yuna_kms::{Crtcs, Display};
 
 /// A card with these monitors, and a hand on the time.
 struct Bench {
@@ -33,7 +33,7 @@ impl Bench {
     }
 
     /// Runs `with` on the card's display.
-    fn run(&self, with: impl FnOnce(&mut Steps<'_, PlayedKernel>, Display<PlayedKernel>)) {
+    fn run(&self, with: impl FnOnce(Steps<'_, PlayedKernel>, Display<PlayedKernel>)) {
         let display = Display::on(self.kernel.clone(), Box::new(PlayedBuffers));
         let display = display.expect("a sound card");
         let clock = || self.now.get();
@@ -43,8 +43,7 @@ impl Bench {
             next.is_some()
         };
         let say = |line: String| self.told.borrow_mut().push(line);
-        let mut steps = Steps::new(display.clone(), &clock, &wait, &say);
-        with(&mut steps, display);
+        with(Steps::new(display.clone(), &clock, &wait, &say), display);
     }
 }
 
@@ -56,7 +55,7 @@ fn monitor(rates: &[u32]) -> PlayedMonitor {
 fn the_monitors_do_what_they_owe() {
     let second = monitor(&[60, 75, 50]);
     let bench = Bench::new(vec![Some(monitor(&[144, 60])), Some(second.clone())]);
-    bench.run(|steps, display| {
+    bench.run(|mut steps, display| {
         let look_again = || display.clone().look_again();
         let all = [
             steps.light_all(),
@@ -89,16 +88,30 @@ fn the_monitors_do_what_they_owe() {
 /// A card where nothing is plugged in is no success, nor is one whose monitor does not come back.
 #[test]
 fn a_monitor_that_shows_nothing_is_told() {
-    Bench::new(vec![None]).run(|steps, _| {
+    Bench::new(vec![None]).run(|mut steps, _| {
         let why = steps.light_all().expect_err("there is no monitor");
         assert!(why.to_string().contains("no monitor"), "{why}");
     });
     let bench = Bench::new(vec![Some(monitor(&[60])), Some(monitor(&[60]))]);
-    bench.run(|steps, _| {
+    bench.run(|mut steps, _| {
         steps.light_all().expect("both are lit");
         bench.player.unplug("DP-2");
         let why = steps.close_and_open().expect_err("one left");
         assert_eq!(why.to_string(), "DP-2 does not come back");
+    });
+}
+
+/// Nor is one of two monitors that is refused, though the other does all that it owes.
+#[test]
+fn a_monitor_refused_beside_another_is_told() {
+    let bench = Bench::new(vec![Some(monitor(&[60])), Some(monitor(&[60]))]);
+    bench.player.reach_only("DP-2", Crtcs(0));
+    bench.run(|mut steps, _| {
+        steps.light_all().expect("one is lit");
+        steps.show_frames(Duration::from_secs(1)).expect("it shows");
+        assert_eq!(steps.lit(), ["DP-1"]);
+        let why = steps.end().expect_err("one is refused");
+        assert_eq!(why.to_string(), "1 of 2 monitors fit");
     });
 }
 
@@ -117,7 +130,7 @@ fn the_settings_found_are_put_back() {
     };
     let before = colours();
     let found = Settings::of(&bench.kernel).expect("it is read");
-    bench.run(|steps, _| steps.light_all().expect("it is lit"));
+    bench.run(|mut steps, _| steps.light_all().expect("it is lit"));
     assert_ne!(colours(), before);
     let say = |line: String| bench.told.borrow_mut().push(line);
     found.put_back(&bench.kernel, &say).expect("it is read");

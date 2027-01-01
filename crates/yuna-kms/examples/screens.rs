@@ -11,7 +11,7 @@
 //!
 //! The test machine runs it on its played screens (docs/rules/test-machine.md), and the owner, by hand, on real ones
 //! (docs/owner-runs.md). **It takes the display**: never run it beside a compositor that shows, nor as an agent on a
-//! machine in use. It ends by itself within a minute of its frames, whatever becomes of the card.
+//! machine in use. It ends by itself within a minute and a half of its frames, whatever becomes of the card.
 
 #[path = "../tests/screens/steps.rs"]
 mod steps;
@@ -26,7 +26,7 @@ use yuna_kms::{Card, CardBuffers, Display, Kernel, UdevHotplugs};
 use yuna_output::Backend;
 
 /// How long everything but the frames may take: each change of mode of a real monitor takes a second or two.
-const THE_REST: Duration = Duration::from_secs(60);
+const THE_REST: Duration = Duration::from_secs(90);
 
 struct Arguments {
     device: String,
@@ -70,6 +70,10 @@ fn wait(display: &Display<Card>, until: Duration) -> bool {
 fn main() -> Done {
     let usage = "screens <device> [--seconds 5] [--unplug <file>]";
     let arguments = arguments().ok_or(usage)?;
+    // Why a monitor or a buffer is refused is told there alone.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
     let frames = Duration::from_secs(arguments.seconds.min(600));
     #[expect(
         clippy::disallowed_methods,
@@ -101,11 +105,12 @@ fn main() -> Done {
     let say = |line: String| println!("{line}");
     let mut steps = Steps::new(display, &now, &wait, &say);
     let done = run(&mut steps, frames, arguments.unplug.as_deref());
-    let lit = steps.lit();
     // Turned off, whatever became of them: what this program set is then set back for the next.
-    drop(steps);
-    found.put_back(&same, &say)?;
+    let lit = steps.end();
+    let back = found.put_back(&same, &say);
     done?;
+    let lit = lit?;
+    back?;
     println!("sound: {}", lit.join(" "));
     Ok(())
 }

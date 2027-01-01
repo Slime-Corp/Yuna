@@ -555,9 +555,11 @@ fn a_monitor_refused_as_it_opens() {
 /// A card that does not say what its connectors are, or what one has, says nothing of a monitor that left.
 #[test]
 fn a_card_that_is_not_read_loses_no_monitor() {
-    let mut bench = Bench::new(vec![monitor(&[60])]);
+    // What it says does not matter: the kernel has a blob to read.
+    let mut bench = Bench::new(vec![monitor(&[60]).map(|it| it.with_edid(vec![0; 128]))]);
     let mut all = bench.open_all();
-    for unreadable in [Unreadable::Card, Unreadable::Connectors] {
+    let unreadable = [Unreadable::Card, Unreadable::Connectors, Unreadable::Edids];
+    for unreadable in unreadable {
         bench.player.be_unreadable(Some(unreadable));
         bench.display.look_again();
         assert_eq!(all[0].screen.news(bench.now()), None, "{unreadable:?}");

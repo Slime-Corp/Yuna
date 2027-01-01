@@ -27,6 +27,8 @@ pub struct Steps<'a, K: Kernel + 'static> {
     screens: BTreeMap<OutputId, On>,
     /// Whether the display has had something to tell.
     has_told: bool,
+    /// What went wrong first without stopping the rest: a monitor refused beside others that are lit.
+    fault: Option<String>,
 }
 
 /// A monitor that is lit, as the core holds it.
@@ -66,7 +68,14 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
             say,
             screens: BTreeMap::new(),
             has_told: false,
+            fault: None,
         }
+    }
+
+    /// The monitors lit, once every step is done: an error if one was refused meanwhile.
+    pub fn end(self) -> Done<Vec<String>> {
+        let lit = self.lit();
+        self.fault.map_or(Ok(lit), |why| Err(why.into()))
     }
 
     /// Lights every monitor that the card drives at once, each at the highest rate of the size that it prefers: one at least.
@@ -99,7 +108,9 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
         let asked = wanted.len();
         let fitting = self.display.fitting(wanted, &[]);
         if fitting.len() < asked {
-            (self.say)(format!("{} of {asked} monitors fit", fitting.len()));
+            let short = format!("{} of {asked} monitors fit", fitting.len());
+            (self.say)(short.clone());
+            self.fault.get_or_insert(short);
         }
         for fits in fitting {
             let id = (1..)
@@ -417,9 +428,11 @@ impl Settings {
         Ok(Settings(all))
     }
 
-    /// Sets each again that is another now, once no monitor is driven, and tells it. One that is refused stops no other.
+    /// Sets each again that is another now, once no monitor is driven, and tells it. One that is refused stops no other, and
+    /// is an error at the end.
     pub fn put_back(self, kernel: &impl Kernel, say: &dyn Fn(String)) -> Done {
         let now = Settings::of(kernel)?;
+        let mut all_are = true;
         for (id, property, value) in self.0 {
             let is_other = |(object, same, now): &(ConnectorId, PropertyId, u64)| {
                 (*object, *same) == (id, property) && *now != value
@@ -430,18 +443,21 @@ impl Settings {
             let mut request = Request::new();
             request.set(Object::Connector(id), property, value);
             let done = kernel.commit(&request, Commit::Settle);
-            let (name, whose) = (
-                kernel.property(property)?.name,
-                kernel.connector(id, false)?,
-            );
-            let done = done.map_or_else(
-                |why| format!("is not put back: {why}"),
-                |()| "is put back".to_owned(),
-            );
-            say(format!(
-                "{}: {name}, {value} before and {now} since, {done}",
-                whose.name
-            ));
+            let name = kernel.property(property)?.name;
+            // A hub's connector may be gone since.
+            let whose = kernel.connector(id, false);
+            let whose = whose.map_or_else(|_| format!("connector {}", id.0), |it| it.name);
+            let what = format!("{whose}: {name}, {value} before and {now} since");
+            match done {
+                Ok(()) => say(format!("{what}, is put back")),
+                Err(why) => {
+                    say(format!("{what}, is not put back: {why}"));
+                    all_are = false;
+                }
+            }
+        }
+        if !all_are {
+            return Err("a setting is not put back".into());
         }
         Ok(())
     }

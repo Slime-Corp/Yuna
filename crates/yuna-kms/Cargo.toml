@@ -15,6 +15,7 @@ yuna-output = { path = "../yuna-output" }
 yuna-types = { path = "../yuna-types" }
 
 [dev-dependencies]
+tracing-subscriber.workspace = true
 proptest.workspace = true
 # The example's clock.
 rustix = { workspace = true, features = ["time"] }
