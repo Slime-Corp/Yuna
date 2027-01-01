@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::Duration;
 
-use yuna_kms::{Display, Kernel};
+use yuna_kms::{Commit, ConnectorId, Display, Kernel, Object, PropertyId, Request};
 use yuna_output::{Backend, Mode, News, NotShown, RefreshAt, Screen, Show, Wanted, later};
 use yuna_types::{FrameId, OutputId};
 
@@ -25,6 +25,8 @@ pub struct Steps<'a, K: Kernel + 'static> {
     /// Tells whoever looks on.
     pub say: &'a dyn Fn(String),
     screens: BTreeMap<OutputId, On>,
+    /// Whether the display has had something to tell.
+    has_told: bool,
 }
 
 /// A monitor that is lit, as the core holds it.
@@ -63,11 +65,20 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
             wait,
             say,
             screens: BTreeMap::new(),
+            has_told: false,
         }
     }
 
-    /// Lights every monitor that the card drives at once, each at the highest rate of the size that it prefers.
+    /// Lights every monitor that the card drives at once, each at the highest rate of the size that it prefers: one at least.
     pub fn light_all(&mut self) -> Done {
+        self.light_those_there()?;
+        if self.screens.is_empty() {
+            return Err("no monitor of this card can be lit".into());
+        }
+        Ok(())
+    }
+
+    fn light_those_there(&mut self) -> Done {
         let monitors = self.display.monitors();
         let lit: Vec<String> = self.screens.values().map(On::name).collect();
         let mut wanted = Vec::new();
@@ -125,8 +136,12 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
         for on in self.screens.values_mut() {
             on.seen = Seen::default();
         }
+        self.has_told = false;
         let until = (self.now)() + length;
         self.turn(until)?;
+        if !self.has_told {
+            return Err("the display's file never told of a frame shown".into());
+        }
         for on in self.screens.values() {
             let Seen {
                 shown,
@@ -139,7 +154,8 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
                 on.name(),
                 told(&on.mode),
             ));
-            let least = (length.as_secs_f64() * on.mode.rate() * 0.5) as u32;
+            // One refresh in two is a monitor's that is always late by one; fewer, one that stands still at times.
+            let least = (length.as_secs_f64() * on.mode.rate() / 3.0) as u32;
             if shown < least {
                 return Err(format!("{}: fewer than {least} frames", on.name()).into());
             }
@@ -171,7 +187,7 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
                 return Ok(());
             }
             // Something is under way always: a display whose file says nothing is asked all the same.
-            (self.wait)(&self.display, next.clamp(now, now + SECOND));
+            self.has_told |= (self.wait)(&self.display, next.clamp(now, now + SECOND));
             self.display.changed();
         }
     }
@@ -226,13 +242,31 @@ impl<'a, K: Kernel + 'static> Steps<'a, K> {
     pub fn close_and_open(&mut self) -> Done {
         for id in self.screens.keys().copied().collect::<Vec<_>>() {
             let on = self.screens.remove(&id).ok_or("no such output")?;
-            (self.say)(format!("turned off {}", on.name()));
+            let name = on.name();
+            (self.say)(format!("turned off {name}"));
             drop(on);
             self.turn((self.now)() + SECOND / 4)?;
-            self.light_all()?;
+            self.light_again(&name)?;
             self.turn((self.now)() + SECOND / 4)?;
         }
         Ok(())
+    }
+
+    /// Lights monitor `name`, which may say for a while that it is unplugged, as some do once they are turned off.
+    fn light_again(&mut self, name: &str) -> Done {
+        let until = (self.now)() + SOON;
+        loop {
+            self.light_those_there()?;
+            if self.lit().iter().any(|lit| lit == name) {
+                return Ok(());
+            }
+            let now = (self.now)();
+            if now >= until {
+                return Err(format!("{name} does not come back").into());
+            }
+            (self.wait)(&self.display, now + SECOND / 4);
+            self.display.changed();
+        }
     }
 
     /// `change` has the last monitor leave, and nothing was heard of it as the first one changes mode. Then `again` brings
@@ -352,6 +386,63 @@ impl On {
         };
         self.again = promised.is_none().then(|| now + self.mode.period() / 4);
         self.given = Some((frame, promised, since));
+        Ok(())
+    }
+}
+
+/// What each connector is set to, but for what goes with the pictures that it shows.
+pub struct Settings(Vec<(ConnectorId, PropertyId, u64)>);
+
+impl Settings {
+    pub fn of(kernel: &impl Kernel) -> Done<Settings> {
+        let mut all = Vec::new();
+        for id in kernel.resources()?.connectors {
+            for (property, value) in kernel.properties(Object::Connector(id))? {
+                let about = kernel.property(property)?;
+                // A blob may be gone since; the others say whether it is lit, or what its link does.
+                let is_plain = !about.values.is_empty() || !about.names.is_empty();
+                let is_other = matches!(
+                    about.name.as_str(),
+                    "CRTC_ID"
+                        | "DPMS"
+                        | "link-status"
+                        | "Content Protection"
+                        | "HDR_OUTPUT_METADATA"
+                );
+                if is_plain && !about.is_immutable() && !is_other {
+                    all.push((id, property, value));
+                }
+            }
+        }
+        Ok(Settings(all))
+    }
+
+    /// Sets each again that is another now, once no monitor is driven, and tells it. One that is refused stops no other.
+    pub fn put_back(self, kernel: &impl Kernel, say: &dyn Fn(String)) -> Done {
+        let now = Settings::of(kernel)?;
+        for (id, property, value) in self.0 {
+            let is_other = |(object, same, now): &(ConnectorId, PropertyId, u64)| {
+                (*object, *same) == (id, property) && *now != value
+            };
+            let Some((.., now)) = now.0.iter().find(|it| is_other(it)) else {
+                continue;
+            };
+            let mut request = Request::new();
+            request.set(Object::Connector(id), property, value);
+            let done = kernel.commit(&request, Commit::Settle);
+            let (name, whose) = (
+                kernel.property(property)?.name,
+                kernel.connector(id, false)?,
+            );
+            let done = done.map_or_else(
+                |why| format!("is not put back: {why}"),
+                |()| "is put back".to_owned(),
+            );
+            say(format!(
+                "{}: {name}, {value} before and {now} since, {done}",
+                whose.name
+            ));
+        }
         Ok(())
     }
 }

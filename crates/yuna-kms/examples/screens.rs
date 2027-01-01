@@ -1,5 +1,6 @@
 //! Has every monitor of a card do what it owes the core, by Yuna's own calls, its buffers by libgbm: it lights them, shows
-//! frames as fast as each goes, rests, changes their modes, turns each off and lights it again:
+//! frames as fast as each goes, rests, changes their modes, turns each off and lights it again, then puts back
+//! the settings that the monitors' connectors had:
 //!
 //! ```sh
 //! screens /dev/dri/card0 [--seconds 5] [--unplug FILE]
@@ -20,7 +21,7 @@ use std::time::Duration;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::time::{ClockId, clock_gettime};
-use steps::{Done, Steps};
+use steps::{Done, Settings, Steps};
 use yuna_kms::{Card, CardBuffers, Display, Kernel, UdevHotplugs};
 use yuna_output::Backend;
 
@@ -89,6 +90,8 @@ fn main() -> Done {
     card.ask_for_atomic()?;
     let file = card.file().ok_or("a card without a file")?;
     let file = file.try_clone_to_owned()?;
+    let same = Card::on(file.try_clone()?)?;
+    let found = Settings::of(&same)?;
     // Before the monitors are looked at: one plugged in meanwhile is told.
     let hotplugs = UdevHotplugs::of(file.as_fd())?;
     let buffers = CardBuffers::of(file.as_fd())?;
@@ -97,17 +100,27 @@ fn main() -> Done {
 
     let say = |line: String| println!("{line}");
     let mut steps = Steps::new(display, &now, &wait, &say);
+    let done = run(&mut steps, frames, arguments.unplug.as_deref());
+    let lit = steps.lit();
+    // Turned off, whatever became of them: what this program set is then set back for the next.
+    drop(steps);
+    found.put_back(&same, &say)?;
+    done?;
+    println!("sound: {}", lit.join(" "));
+    Ok(())
+}
+
+fn run(steps: &mut Steps<'_, Card>, frames: Duration, unplug: Option<&str>) -> Done {
     steps.light_all()?;
     steps.show_frames(frames)?;
     steps.rest(Duration::from_secs(1))?;
     steps.change_modes(2)?;
     steps.close_and_open()?;
-    if let Some(status) = &arguments.unplug {
+    if let Some(status) = unplug {
         // The kernel's numbers of a connector's state: 2 when nothing is plugged in, 1 when a monitor is.
         let set = |state: &str| -> Done { Ok(std::fs::write(status, state)?) };
         steps.unplug(&|| set("2"), &|| set("1"))?;
         steps.rest(Duration::from_secs(1))?;
     }
-    println!("sound: {}", steps.lit().join(" "));
     Ok(())
 }

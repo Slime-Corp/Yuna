@@ -7,20 +7,21 @@
 
 use std::ffi::{c_int, c_void};
 use std::fmt;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
 use rustix::fs::{Mode, OFlags};
 use yuna_output::Refused;
 
+use crate::card::leave_display;
 use crate::display::{Buffer, Buffers};
 use crate::library::{Function, library};
 
 /// `struct gbm_device` and `struct gbm_bo`, which Yuna only points to.
 type Device = c_void;
 type Object = c_void;
-/// `union gbm_bo_handle`: a pointer or a number, of 64 bits at the most.
+/// `union gbm_bo_handle`, of 64 bits. A buffer's is a number, its first 32; what the others hold is not said.
 type Handle = u64;
 
 /// `GBM_FORMAT_XRGB8888`: every card shows it.
@@ -89,12 +90,16 @@ impl CardBuffers {
         let drm = format!("/sys/dev/char/{major}:{minor}/device/drm");
         let siblings = std::fs::read_dir(drm).into_iter().flatten().flatten();
         let mut names = siblings.filter_map(|entry| entry.file_name().into_string().ok());
-        let path = match names.find(|name| name.starts_with("renderD")) {
+        let render = names.find(|name| name.starts_with("renderD"));
+        let path = match &render {
             Some(render) => format!("/dev/dri/{render}"),
             None => format!("/proc/self/fd/{}", display.as_raw_fd()),
         };
         let file = rustix::fs::open(&path, OFlags::RDWR | OFlags::CLOEXEC, Mode::empty());
         let file = file.map_err(|why| Refused(format!("the card's memory, {path}: {why}")))?;
+        if render.is_none() {
+            leave_display(file.as_fd());
+        }
         CardBuffers::on(file)
     }
 
@@ -117,6 +122,13 @@ impl Drop for CardBuffers {
         // SAFETY: it is libgbm's own, destroyed once, and none of its objects outlives the call that made it.
         unsafe { (self.gbm.destroy_device)(self.device.as_ptr()) };
     }
+}
+
+/// The number that `handle` holds; none when the driver gave none, -1.
+fn number(handle: Handle) -> Option<u32> {
+    let number = handle.to_ne_bytes();
+    let number = u32::from_ne_bytes([number[0], number[1], number[2], number[3]]);
+    (number != u32::MAX).then_some(number)
 }
 
 /// One of libgbm's buffers, whose memory outlives it in a file.
@@ -173,7 +185,7 @@ impl Made {
         for plane in 0..count {
             // SAFETY: as above.
             let (handle, first) = unsafe { ((gbm.handle)(object, plane), (gbm.handle)(object, 0)) };
-            if handle != first {
+            if number(handle).is_none() || number(handle) != number(first) {
                 return Err(Refused("a buffer's planes are in several files".to_owned()));
             }
             // SAFETY: as above.
@@ -213,5 +225,24 @@ impl Buffers for CardBuffers {
         };
         made.blacken(size)?;
         made.buffer()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mesa writes the number alone, and leaves the union's other half as it was.
+    #[test]
+    fn a_handle_is_its_number_alone() {
+        let handle = |number: u32, rest: u32| {
+            let mut both = [0; 8];
+            both[..4].copy_from_slice(&number.to_ne_bytes());
+            both[4..].copy_from_slice(&rest.to_ne_bytes());
+            u64::from_ne_bytes(both)
+        };
+        assert_eq!(number(handle(7, 0)), Some(7));
+        assert_eq!(number(handle(7, 0xdead_beef)), Some(7));
+        assert_eq!(number(handle(u32::MAX, 0)), None);
     }
 }

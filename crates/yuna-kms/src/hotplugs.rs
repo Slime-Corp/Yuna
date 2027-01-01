@@ -10,6 +10,7 @@ use std::fmt;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::ptr::NonNull;
 
+use rustix::io::Errno;
 use yuna_output::Refused;
 
 use crate::library::{Function, library};
@@ -71,7 +72,7 @@ impl fmt::Debug for UdevHotplugs {
 
 impl UdevHotplugs {
     /// Those of the card whose display device is `display`. What changed before this call is not told: the monitors are to
-    /// be looked at after it.
+    /// be looked at after it. Where no `udevd` runs, nothing ever comes, and nothing says so.
     pub fn of(display: BorrowedFd<'_>) -> Result<UdevHotplugs, Refused> {
         let refused = || Refused("udev does not tell of the monitors plugged in".to_owned());
         let card = rustix::fs::fstat(display).map_err(|_| refused())?.st_rdev;
@@ -132,6 +133,9 @@ impl Hotplugs for UdevHotplugs {
             // SAFETY: the monitor is alive, and its file never waits.
             let device = unsafe { (self.udev.receive)(self.monitor.as_ptr()) };
             if device.is_null() {
+                // Nothing more, or events that were lost, more than the kernel keeps: one of them may have been ours.
+                let why = std::io::Error::last_os_error().raw_os_error();
+                has_changed |= why == Some(Errno::NOBUFS.raw_os_error());
                 break;
             }
             // SAFETY: the device is alive until it is given back, below, and the name ends with a zero. The value, if any,

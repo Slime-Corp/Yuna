@@ -42,7 +42,8 @@ const LINEAR: u64 = 0;
 /// The largest framebuffer.
 const LARGEST: (u32, u32) = (16_384, 16_384);
 
-/// The display device, played.
+/// The display device, played. Its clones are the same one.
+#[derive(Clone)]
 pub struct PlayedKernel {
     device: Rc<RefCell<Device>>,
     clock: Rc<dyn Fn() -> Duration>,

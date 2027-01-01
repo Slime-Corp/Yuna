@@ -9,7 +9,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::time::Duration;
 
 use rustix::io::{Errno, Result};
-use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl};
+use rustix::ioctl::{Ioctl, IoctlOutput, NoArg, Opcode, ioctl};
 
 use crate::kernel::{
     BlobId, BufferHandle, Commit, Connection, Connector, ConnectorId, CrtcId, Crtcs, EncoderId,
@@ -19,11 +19,12 @@ use crate::kernel::{
 use crate::uapi::{
     Argument, Atomic, CardResources, CloseFramebuffer, CreateBlob, DRM_CAP_ADDFB2_MODIFIERS,
     DRM_CLIENT_CAP_ATOMIC, DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE, DRM_EVENT_FLIP_COMPLETE,
-    DRM_MODE_ATOMIC_ALLOW_MODESET, DRM_MODE_ATOMIC_NONBLOCK, DRM_MODE_ATOMIC_TEST_ONLY,
-    DRM_MODE_FB_MODIFIERS, DRM_MODE_PAGE_FLIP_EVENT, DRM_MODE_PROP_BITMASK, DRM_MODE_PROP_ENUM,
-    DestroyBlob, EventHeader, EventVblank, FramebufferCommand, GemClose, GetBlob, GetCap,
-    GetConnector, GetEncoder, GetPlane, GetProperty, ModeInfo, ObjectProperties, PlaneResources,
-    PrimeHandle, PropertyEnum, SetClientCap, Version, text,
+    DRM_IOCTL_DROP_MASTER, DRM_MODE_ATOMIC_ALLOW_MODESET, DRM_MODE_ATOMIC_NONBLOCK,
+    DRM_MODE_ATOMIC_TEST_ONLY, DRM_MODE_FB_MODIFIERS, DRM_MODE_PAGE_FLIP_EVENT,
+    DRM_MODE_PROP_BITMASK, DRM_MODE_PROP_ENUM, DestroyBlob, EventHeader, EventVblank,
+    FramebufferCommand, GemClose, GetBlob, GetCap, GetConnector, GetEncoder, GetPlane, GetProperty,
+    ModeInfo, ObjectProperties, PlaneResources, PrimeHandle, PropertyEnum, SetClientCap, Version,
+    text,
 };
 
 /// How many times an array is asked again because it grew meanwhile, a call because a signal or the driver cut it
@@ -152,6 +153,15 @@ fn until_it_fits<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
         }
     }
     Err(Errno::AGAIN)
+}
+
+/// Has `file`, a display device's that serves for its memory alone, leave the display to others: the kernel gives the display
+/// to whoever opens the device while nobody has it.
+pub(crate) fn leave_display(file: BorrowedFd<'_>) {
+    // SAFETY: the number is that of a call that takes nothing.
+    let done = unsafe { ioctl(file, NoArg::<DRM_IOCTL_DROP_MASTER>::new()) };
+    // It is refused to a file that has not the display: another's stays another's.
+    done.unwrap_or_default();
 }
 
 impl Card {

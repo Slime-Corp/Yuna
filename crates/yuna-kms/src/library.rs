@@ -77,3 +77,15 @@ pub(crate) fn function<F: Copy>(
     let found = found.map_err(|why| Refused(format!("{symbol}, of the library {name}: {why}")))?;
     Ok(*found)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A system without the library is told which one a real screen lacks.
+    #[test]
+    fn a_library_that_is_missing_is_named() {
+        let why = open("libyuna-has-no-such.so.1").expect_err("there is none");
+        assert!(why.0.contains("libyuna-has-no-such.so.1"), "{why:?}");
+    }
+}
