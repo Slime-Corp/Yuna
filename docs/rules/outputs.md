@@ -30,7 +30,9 @@ contract between them and the core is `Backend` and `Screen`, in `yuna-output`, 
   `a_frame_refused_is_drawn_again_a_second_later` and
   `an_output_whose_plane_is_taken_is_tried_ten_times_then_rests`. So is an image shown again, unchanged, to keep a motion's pace
   under VRR: `an_image_shown_again_is_a_frame_like_any`.
-- **A frame that was promised and never showed has failed too**, once its screen gives it up. Checked by `a_frame_that_never_shows_is_drawn_again`.
+- **A frame that was promised and never showed has failed too**, once its screen gives it up. Yuna asks whether those that
+  follow show, and gives up after ten. Checked by `a_frame_that_never_shows_is_drawn_again` and
+  `a_screen_that_never_shows_is_tried_ten_times_then_rests`.
 - **While another program has the display, no frame fails**: each is lost, none is tried again, and the output is drawn whole once its screen is
   back. Checked by `a_display_taken_back_is_no_failure`.
 - **A client that asks when its frame showed is told the refresh it did show at**, not the one hoped for; the record of frames

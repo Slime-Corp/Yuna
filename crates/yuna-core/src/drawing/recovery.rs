@@ -46,6 +46,8 @@ pub(crate) struct Tries {
     waits: bool,
     /// Whether its next frame is such a try.
     trying: bool,
+    /// How many frames in a row its screen promised a refresh and never showed. A promise ends the tries, not this.
+    pub lost: u32,
 }
 
 /// What a test has the renderer opened again be, in place of a sound one
@@ -124,7 +126,15 @@ impl State {
 
     /// Forgets that output `index`'s last frame failed. A GPU lost waits for the same deadline.
     pub(crate) fn try_no_more(&mut self, index: usize) {
-        let tries = std::mem::take(&mut self.outputs[index].tries);
+        let tries = &mut self.outputs[index].tries;
+        let lost = tries.lost;
+        let tries = std::mem::replace(
+            tries,
+            Tries {
+                lost,
+                ..Tries::default()
+            },
+        );
         let others_wait = || self.outputs.iter().any(|output| output.tries.waits);
         if tries.waits && !others_wait() && !self.drawing.renderer.is_lost() {
             self.clock.disarm(Deadline::Again);

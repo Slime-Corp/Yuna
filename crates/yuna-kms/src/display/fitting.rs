@@ -29,6 +29,10 @@ struct Found {
 impl<K: Kernel> Held<K> {
     /// [`yuna_output::Backend::fitting`].
     pub(super) fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
+        if self.away {
+            tracing::warn!("another program has the display: no monitor can be driven");
+            return Vec::new();
+        }
         let mut found = Vec::new();
         for wanted in wanted {
             match self.find_with_picture(&wanted) {
@@ -187,6 +191,7 @@ impl<K: Kernel> Held<K> {
         let driven = Driven {
             drive,
             lit: false,
+            wanted: None,
             restarted: false,
             flips: Vec::new(),
             unplugged: false,
@@ -208,6 +213,9 @@ impl<K: Kernel> Held<K> {
 
     /// Whether output `id`'s monitor can be driven at `mode` beside the others.
     pub(super) fn test(&mut self, id: OutputId, name: &str, mode: Mode) -> Result<(), Refused> {
+        if self.away {
+            return Err(Refused("another program has the display".to_owned()));
+        }
         let mode = self.kernels(name, mode)?;
         let Some(driven) = self.driven.get(&id) else {
             return Err(Refused("its monitor is not driven".to_owned()));
@@ -231,21 +239,34 @@ impl<K: Kernel> Held<K> {
         done.map_err(refused("the kernel refuses the mode"))
     }
 
-    /// Drives output `id`'s monitor at `mode`. One refused stays what it is to be driven at, and is tried again with each
-    /// frame.
+    /// Drives output `id`'s monitor, named `name`, at `mode`. One refused stays what it is to be driven at, and is tried
+    /// again with each frame ([`Held::relight`]).
     pub(super) fn set_mode(&mut self, id: OutputId, name: &str, mode: Mode) -> Result<(), Refused> {
+        let Some(driven) = self.driven.get_mut(&id) else {
+            return Ok(());
+        };
+        (driven.lit, driven.wanted) = (false, Some(mode));
         let mode = self.kernels(name, mode)?;
         let picture = self.picture(&mode)?;
         let Some(driven) = self.driven.get_mut(&id) else {
-            self.forget(picture);
             return Ok(());
         };
         let before = std::mem::replace(&mut driven.drive.picture, picture);
-        driven.drive.mode = mode;
+        (driven.drive.mode, driven.wanted) = (mode, None);
         let done = self.light(id);
         // Shown no more, or kept by the plane that shows it still.
         self.forget(before);
         done.map_err(refused("the kernel refuses the mode"))
+    }
+
+    /// Lights output `id`'s monitor, which is not driven as it is to be.
+    pub(super) fn relight(&mut self, id: OutputId, name: &str) -> Result<(), Refused> {
+        match self.driven.get(&id).and_then(|driven| driven.wanted) {
+            Some(mode) => self.set_mode(id, name, mode),
+            None => self
+                .light(id)
+                .map_err(refused("the kernel does not light it")),
+        }
     }
 
     /// The kernel's own of `mode`, of the monitor named `name`.

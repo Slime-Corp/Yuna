@@ -25,6 +25,7 @@ use yuna_types::{FrameId, OutputId};
 
 use crate::clock::Deadline;
 use crate::drawing::flights::{Ended, NOT_DRAWN, Refreshed};
+use crate::drawing::recovery::MOST_TRIES;
 use crate::output::OutputState;
 use crate::presentation::TakenFeedback;
 use crate::rest::DrawCause;
@@ -114,6 +115,8 @@ impl State {
         let now = self.clock.now();
         let shows_the_lock = self.lock_to_show(index).is_some();
         let output = &mut self.outputs[index];
+        // The screen lost the frame before: whether this one shows decides if it is tried again.
+        let lost_one = output.tries.lost > 0;
         let running = &to_show.refreshed.running;
         let shown = output.screen.show(Show {
             frame: running.frame,
@@ -121,10 +124,16 @@ impl State {
             ready: to_show.ready,
             aimed: running.aimed,
             last: output.last_refresh,
-            tell: to_show.refreshed.feedback.is_some() || shows_the_lock,
+            tell: to_show.refreshed.feedback.is_some() || shows_the_lock || lost_one,
         });
         match shown {
-            Ok(promised) => self.frame_shown(index, to_show, promised),
+            Ok(promised) => {
+                let (id, due) = (output.id, output.screen.next_news());
+                self.frame_shown(index, to_show, promised);
+                if let Some(due) = due.filter(|_| lost_one) {
+                    self.clock.arm(Deadline::Presentation(id), due);
+                }
+            }
             Err(NotShown::Busy) if now.saturating_sub(to_show.since) < BUSY_AT_MOST => {
                 let at = when_free(output.screen.timing(), now, output.last_refresh);
                 output.to_show = Some(to_show);
@@ -209,8 +218,14 @@ impl State {
         if let Some(seat) = &mut self.serving.seat {
             seat.record.never_shown(frame);
         }
+        // What the frame showed is the next one's to show.
+        output.draw_causes.note(DrawCause::OutputChange);
+        output.tries.lost += 1;
+        let lost = output.tries.lost;
         self.log_failed_drawing(index, &"its screen never showed it");
-        self.draw_again_later(index);
+        if lost <= MOST_TRIES {
+            self.draw_again_later(index);
+        }
     }
 
     /// Output `index`'s screen shows nothing of what it did, and takes frames again: it is drawn whole, at once.
@@ -313,6 +328,7 @@ impl State {
     fn screen_showed(&mut self, index: usize, frame: FrameId, at: RefreshAt) {
         let output = &mut self.outputs[index];
         output.last_refresh = later(output.last_refresh, at);
+        output.tries.lost = 0;
         let mut held = output.held_feedback.iter_mut();
         let Some(held) = held.find(|held| held.awaited == Some(frame)) else {
             return;

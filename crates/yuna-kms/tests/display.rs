@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor, Player};
-use yuna_kms::{Crtcs, Display};
-use yuna_output::{Backend, Mode, News, NotShown, RefreshAt, Screen, Show, Wanted, later};
+use yuna_kms::uapi::DRM_MODE_FLAG_INTERLACE;
+use yuna_kms::{Buffer, Buffers, Crtcs, Display};
+use yuna_output::{Backend, Mode, News, NotShown, RefreshAt, Refused, Screen, Show, Wanted, later};
 use yuna_types::{FrameId, OutputId};
 
 const MS: Duration = Duration::from_millis(1);
@@ -22,6 +23,23 @@ struct Bench {
     player: Player,
     clock: Rc<Cell<Duration>>,
     woken: Arc<AtomicU32>,
+    /// Whether no buffer can be made.
+    is_out_of_memory: Rc<Cell<bool>>,
+}
+
+/// The played buffers, while there is memory.
+#[derive(Debug)]
+struct Memory {
+    is_out: Rc<Cell<bool>>,
+}
+
+impl Buffers for Memory {
+    fn make(&mut self, size: (u32, u32)) -> Result<Buffer, Refused> {
+        if self.is_out.get() {
+            return Err(Refused("no memory is left".to_owned()));
+        }
+        PlayedBuffers.make(size)
+    }
 }
 
 /// A screen opened, as the core holds it.
@@ -45,7 +63,11 @@ impl Bench {
         let clock = Rc::new(Cell::new(100 * SECOND));
         let time = Rc::clone(&clock);
         let (kernel, player) = PlayedKernel::new(crtcs, plugged, move || time.get());
-        let mut display = Display::on(kernel, Box::new(PlayedBuffers)).expect("a sound card");
+        let is_out_of_memory = Rc::new(Cell::new(false));
+        let memory = Memory {
+            is_out: Rc::clone(&is_out_of_memory),
+        };
+        let mut display = Display::on(kernel, Box::new(memory)).expect("a sound card");
         let woken = Arc::new(AtomicU32::new(0));
         let wakes = Arc::clone(&woken);
         display.start(Box::new(move || {
@@ -56,6 +78,7 @@ impl Bench {
             player,
             clock,
             woken,
+            is_out_of_memory,
         }
     }
 
@@ -162,7 +185,14 @@ fn what_another_program_left_is_gone_at_the_first_commit() {
     let left = messed.player.state();
     let same = untouched.iter().filter(|(key, value)| left[key] == **value);
     let same: Vec<&str> = same.map(|((_, name), _)| name.as_str()).collect();
-    let set = ["rotation", "alpha", "GAMMA_LUT", "VRR_ENABLED", "max bpc"];
+    let set = [
+        "rotation",
+        "alpha",
+        "GAMMA_LUT",
+        "COLOR_PIPELINE",
+        "VRR_ENABLED",
+        "color format",
+    ];
     assert!(set.iter().all(|name| !same.contains(name)), "{same:?}");
 
     let wanted = fresh.wanted(0);
@@ -234,8 +264,30 @@ fn a_display_taken_with_a_frame_under_way() {
     let now = bench.now();
     assert_eq!(all[0].screen.news(now), Some(News::Failed { frame }));
     assert_eq!(all[0].screen.news(now), Some(News::Back));
-    bench.pass(10 * SECOND);
     bench.show(&mut all[0]);
+}
+
+/// Back, the display may drive less than before: what fits is lit, and the others have their frames refused until it takes
+/// them too.
+#[test]
+fn a_display_that_is_back_with_room_for_less() {
+    let mut bench = Bench::new(vec![monitor(&[240]), monitor(&[240]), monitor(&[60])]);
+    let mut all = bench.open_all();
+    bench.player.take_back(true);
+    assert_eq!(bench.give(&mut all[0], false), Err(NotShown::Away));
+    bench.player.leave_behind();
+    let pixels = |rate: u64| 2_080 * 1_120 * rate / 1_000;
+    bench.player.give_at_most(Some(pixels(300)));
+    bench.player.take_back(false);
+    bench.display.come_back();
+    for opened in &mut all {
+        assert_eq!(opened.screen.news(bench.now()), Some(News::Back));
+    }
+    bench.show(&mut all[0]);
+    assert!(is_refused(bench.give(&mut all[1], false)));
+    bench.show(&mut all[2]);
+    bench.player.give_at_most(None);
+    bench.show(&mut all[1]);
 }
 
 /// The bar's scenario: a monitor is unplugged, and another changes mode before anything was heard of it.
@@ -306,6 +358,62 @@ fn a_mode_that_the_kernel_refuses() {
     assert_eq!(bench.player.held(), (0, 0, 1));
 }
 
+/// A mode whose picture cannot be made is refused as one that the kernel refuses: the frames are, until it can.
+#[test]
+fn a_mode_without_memory_for_its_picture() {
+    let mut bench = Bench::new(vec![monitor(&[60, 240]), monitor(&[60])]);
+    let mut all = bench.open_all();
+    let fast = bench.wanted(1)[0].mode;
+    bench.is_out_of_memory.set(true);
+    assert!(all[0].screen.test(fast).is_err());
+    let (now, last) = (bench.now(), all[0].last);
+    all[0].screen.set_mode(fast, now, last);
+    assert!(is_refused(bench.give(&mut all[0], false)));
+    // Nor is it taken for lit when all are lit again.
+    bench.display.come_back();
+    assert!(is_refused(bench.give(&mut all[0], false)));
+    bench.is_out_of_memory.set(false);
+    bench.show(&mut all[0]);
+    bench.show(&mut all[1]);
+    let shown = bench.player.shown("DP-1");
+    let (before, _) = shown[shown.len() - 1];
+    bench.show(&mut all[0]);
+    let (after, _) = *bench.player.shown("DP-1").last().expect("a frame");
+    assert!(after - before < 100 * MS, "it shows at the new rate");
+    assert_eq!(bench.player.held(), (0, 0, 2));
+}
+
+/// A change of one monitor leaves the others as they are: none shows a frame for it.
+#[test]
+fn a_change_of_one_monitor_leaves_the_others_alone() {
+    let mut bench = Bench::new(vec![monitor(&[60, 240]), monitor(&[60])]);
+    let mut all = bench.open_all();
+    let before = bench.player.shown("DP-2").len();
+    let fast = bench.wanted(1)[0].mode;
+    let (now, last) = (bench.now(), all[0].last);
+    all[0].screen.set_mode(fast, now, last);
+    bench.show(&mut all[0]);
+    drop(all.remove(0));
+    assert_eq!(bench.player.shown("DP-2").len(), before);
+}
+
+/// A headset is no desktop's, and an interlaced mode none of Yuna's.
+#[test]
+fn a_headset_and_interlaced_modes_are_not_driven() {
+    let headset = PlayedMonitor {
+        is_headset: true,
+        ..PlayedMonitor::new(2160, 2160, &[90])
+    };
+    let mut old = PlayedMonitor::new(1920, 1080, &[50, 60]);
+    old.modes[0].flags |= DRM_MODE_FLAG_INTERLACE;
+    let mut bench = Bench::new(vec![Some(headset), Some(old)]);
+    let monitors = bench.display.monitors();
+    assert_eq!(monitors.len(), 1);
+    assert_eq!(monitors[0].identity.name, "DP-2");
+    let sixty = Mode::new(1920, 1080, 60.0).expect("a mode");
+    assert_eq!(monitors[0].modes, [sixty]);
+}
+
 /// What does not fit at once is asked less of: the modes wanted, then near 60 Hz, then fewer monitors.
 #[test]
 fn a_set_that_does_not_fit_goes_down_the_ladder() {
@@ -369,8 +477,8 @@ fn each_monitor_has_a_crtc_that_can_drive_it() {
     assert_eq!(bench.display.fitting(wanted.clone()), wanted[..1]);
 }
 
-/// A flip that never comes is told after a second; then the kernel stays busy until it gives the flip up, and the
-/// monitor goes on.
+/// A flip that never comes is told after a second. The kernel would be busy for ever: the next frames have it give the
+/// flip up, and the monitor goes on. So it does when nobody asked for the flip.
 #[test]
 fn a_flip_that_never_comes() {
     let mut bench = Bench::new(vec![monitor(&[240])]);
@@ -387,8 +495,11 @@ fn a_flip_that_never_comes() {
     assert_eq!(all[0].screen.news(now), Some(News::Failed { frame }));
     assert_eq!(all[0].screen.news(now), None);
     assert_eq!(all[0].screen.next_news(), None);
+    bench.show(&mut all[0]);
+
+    bench.player.lose("DP-1", 1);
+    bench.give(&mut all[0], false).expect("it takes the frame");
     assert_eq!(bench.give(&mut all[0], false), Err(NotShown::Busy));
-    bench.pass(10 * SECOND);
     bench.show(&mut all[0]);
 }
 

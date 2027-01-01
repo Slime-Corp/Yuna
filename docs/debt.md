@@ -336,6 +336,8 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
 - Lighting a monitor, changing its mode or turning it off stops Yuna's loop until the kernel is done, a second or more
   (`yuna-kms`, `Commit::Settle`): every other output waits meanwhile. No program runs on it yet. Paid with the display's own
   thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
+- While another program has the display, each change is still drawn, then lost (`showing.rs`, `frame_not_wanted`): a video on Yuna would take the GPU
+  from what runs on another console. Paid with the session's pauses ([M2.32](plan/m2.32-the-session-and-the-keeper.md)), which stop all drawing.
 
 ## The rest auditor
 

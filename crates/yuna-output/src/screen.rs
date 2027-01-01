@@ -161,7 +161,7 @@ pub enum NotShown {
     Busy,
     /// The screen does not take it.
     Refused(Refused),
-    /// Another program has the display: the frame did not fail, and none is to be given before [`News::Back`].
+    /// Another program has the display: the frame is lost without having failed, as any given before [`News::Back`].
     Away,
 }
 

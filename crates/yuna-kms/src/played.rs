@@ -32,9 +32,6 @@ use crate::uapi::{
 
 /// How long a change of mode keeps the screen dark.
 pub const DARK_FOR: Duration = Duration::from_micros(53_210);
-/// How long the kernel waits for a flip that does not come, before it takes another commit: its
-/// `drm_atomic_helper_wait_for_flip_done`.
-pub const GIVES_UP_AFTER: Duration = Duration::from_secs(10);
 /// How long a commit that changes no CRTC takes, in the kernel's own thread.
 const SETTLES_IN: Duration = Duration::from_micros(200);
 
@@ -64,6 +61,8 @@ pub struct PlayedMonitor {
     pub modes: Vec<ModeInfo>,
     /// Its EDID; none for a monitor that gives none.
     pub edid: Vec<u8>,
+    /// Whether it is a headset, which says that no desktop is to be shown on it.
+    pub is_headset: bool,
 }
 
 impl PlayedMonitor {
@@ -91,6 +90,7 @@ impl PlayedMonitor {
         PlayedMonitor {
             modes: modes.collect(),
             edid: Vec::new(),
+            is_headset: false,
         }
     }
 
@@ -148,6 +148,9 @@ struct CrtcNow {
     last: u32,
     /// Until when it takes no commit: the last one is not shown.
     busy_until: Duration,
+    /// Whether its last flip never comes: a commit that is waited for alone has the kernel give it up, as its
+    /// `drm_atomic_helper_setup_commit` says; any other is refused as busy for ever.
+    stuck: bool,
     /// How many of the next flips come a refresh late, and never.
     late: u32,
     lost: u32,
@@ -249,6 +252,12 @@ fn of_a_connector() -> Vec<Declared> {
             DRM_MODE_PROP_ENUM,
             &[("Default", 0), ("BT2020_RGB", 9)],
         ),
+        named(
+            "color format",
+            DRM_MODE_PROP_ENUM,
+            &[("AUTO", 0), ("YUV 4:2:0", 4)],
+        ),
+        immutable(range("non-desktop", 1, 0)),
         number("HDR_OUTPUT_METADATA"),
         range("max bpc", 16, 16),
     ]
@@ -286,6 +295,11 @@ fn of_a_plane(primary: bool) -> Vec<Declared> {
             DRM_MODE_PROP_ENUM,
             &[("Pre-multiplied", 0), ("None", 2), ("Coverage", 1)],
         ),
+        named(
+            "COLOR_PIPELINE",
+            DRM_MODE_PROP_ENUM,
+            &[("Bypass", 0), ("Color Pipeline 60", 60)],
+        ),
     ]);
     all
 }
@@ -316,6 +330,7 @@ impl Device {
                 first,
                 last: first,
                 busy_until: Duration::ZERO,
+                stuck: false,
                 late: 0,
                 lost: 0,
                 shown: Vec::new(),
@@ -460,7 +475,13 @@ impl Device {
         for (object, property, value) in request.settings() {
             let here = values.get_mut(&(*object, *property));
             *here.ok_or(Errno::NOENT)? = *value;
-            if !allows(&self.properties[property], *value) {
+            let it = &self.properties[property];
+            let is_gone = || {
+                !self
+                    .framebuffers
+                    .contains_key(&FramebufferId(*value as u32))
+            };
+            if !allows(it, *value) || it.name == "FB_ID" && *value != 0 && is_gone() {
                 return Err(Errno::INVAL);
             }
         }
@@ -606,7 +627,8 @@ impl Device {
     fn is_busy(&self, checked: &Checked, now: Duration) -> bool {
         let settling = |object: &u32| self.settling.get(object).is_some_and(|until| *until > now);
         let mut crtcs = checked.crtcs.keys();
-        crtcs.any(|at| self.crtcs[*at].busy_until > now) || checked.alone.iter().any(settling)
+        let is_busy = |crtc: &CrtcNow| crtc.stuck || crtc.busy_until > now;
+        crtcs.any(|at| is_busy(&self.crtcs[*at])) || checked.alone.iter().any(settling)
     }
 
     /// Does what `checked` says, at `now`.
@@ -623,6 +645,7 @@ impl Device {
             let primary = primary.expect("each CRTC has one").id.0;
             let picture = self.value(&self.values, primary, "FB_ID");
             let crtc = &mut self.crtcs[at];
+            crtc.stuck = false;
             let mode = mode.filter(|_| active);
             let (shows, refresh) = match mode {
                 // Dark at once.
@@ -647,7 +670,7 @@ impl Device {
             };
             if crtc.lost > 0 {
                 crtc.lost -= 1;
-                crtc.busy_until = now + GIVES_UP_AFTER;
+                crtc.stuck = true;
                 continue;
             }
             crtc.last = refresh;
@@ -707,14 +730,15 @@ impl Player {
             device.blobs.insert(id, Blob { bytes, held: true });
             id
         });
-        let property = device.named("EDID");
+        let is_headset = u64::from(monitor.is_headset);
         let connectors = &mut device.connectors;
         let found = connectors.iter_mut().find(|it| it.name == connector);
         let here = found.expect("the card has it");
         here.monitor = Some(monitor);
         here.edid = edid;
-        let key = (here.id.0, property);
-        device.values.insert(key, edid.map_or(0, |id| id.0.into()));
+        let id = here.id.0;
+        device.leave(id, "EDID", edid.map_or(0, |id| id.0.into()));
+        device.leave(id, "non-desktop", is_headset);
     }
 
     /// Takes the monitor out of `connector`. What drives it goes on, as on a real card: it is for the compositor to stop.
@@ -769,7 +793,7 @@ impl Player {
         }
     }
 
-    /// The next `flips` of the CRTC that drives `connector` never come: it stays busy until the kernel gives up.
+    /// The next `flips` of the CRTC that drives `connector` never come: it stays busy until a commit is waited for.
     pub fn lose(&self, connector: &str, flips: u32) {
         if let Some(crtc) = self.device.borrow_mut().crtc_of(connector) {
             crtc.lost = flips;

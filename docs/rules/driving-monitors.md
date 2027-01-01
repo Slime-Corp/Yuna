@@ -8,7 +8,8 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
 - **The first commit sets every property of every object, and so does the first after another program had the display**: a screen that it turned, its
   colours or its cursor would stay. Yuna's own properties get their value, those that change a picture the one that changes nothing, and the others, the
   driver's or the user's, are left alone. Refused: setting only what Yuna uses. Checked by `what_another_program_left_is_gone_at_the_first_commit`.
-- **Past that, a change touches the objects of its own monitor alone**, so that another's game goes on.
+- **Past that, a change touches the objects of its own monitor alone**, so that another's game goes on. Checked by
+  `a_change_of_one_monitor_leaves_the_others_alone`.
 - **A change that darkens a monitor is waited for**: lighting one, its mode, turning it off. Refused: letting it run aside, since every frame given
   meanwhile is refused as busy, and nothing says whether the monitor was lit. Debt until [M2.36](../plan/m2.36-frames-on-a-real-screen.md) gives the display its own thread: the
   loop stands still for it, a second or more.
@@ -24,18 +25,22 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
 - **When a monitor refreshes is learnt from the flips that the kernel tells**, not from its mode alone, whose rate is known to the thousandth of a hertz. A
   flip is asked for when the core wants it, and else once a second while frames are shown; at rest, none. Refused: an event for each frame, a wake
   that nobody uses. Checked by `refreshes_nobody_asks_of_are_foreseen_still` and `at_rest_nothing_is_to_come`.
-- **A flip that does not come within a second is a frame that failed**, and its rule [follows](frames-that-fail.md). The kernel itself waits ten seconds, and
-  says busy until then. Checked by `a_flip_that_never_comes`.
+- **A flip that does not come within a second is a frame that failed**, and its rule [follows](frames-that-fail.md). The kernel then refuses as busy, for ever, every commit
+  that does not wait; one that is waited for has it give the flip up, after ten seconds or twenty. So the next frame sets the monitor's whole state again. Checked by
+  `a_flip_that_never_comes`.
 - **A frame refused has the monitor's whole state set again by the next one**: the kernel's may not be what Yuna thinks. Checked by
   `a_frame_refused_then_taken`.
-- **`EACCES` is no refusal: another program has the display.** Nothing is asked of it until the session says that it is back. Checked by
+- **`EACCES` is no refusal: another program has the display.** No frame is given to it until the session says that it is back. Checked by
   `a_display_taken_back_then_given_again`.
+- **Once it is back, what the kernel takes is lit, in the order of the outputs**, and the others have their frames refused: one that fits no more must not
+  keep all dark. Checked by `a_display_that_is_back_with_room_for_less`.
 - **A link that fails is made again when the kernel tells of a change**: it turns the monitor dark and leaves it so. Checked by `a_link_that_failed_is_made_again`.
 - **What is made is let go of**: a buffer's handle once its framebuffer exists, a mode's blob once it is committed, a framebuffer once its monitor shows
   another. Checked by `a_display_leaves_nothing_behind`.
 - **The played kernel refuses what a real one does**, as read in the kernel's code, and the strictest driver's way where they differ. The same steps run on it and, in
   [the test machine](test-machine.md), on the real one (`crates/yuna-kms/tests/calls/steps.rs`): a played kernel that is kinder proves nothing. No shipped program runs on it.
-- **Not driven**: an interlaced mode, a rate that varies, a headset, which says that it is no desktop's.
+- **Not driven**: an interlaced mode, a rate that varies, a headset, which says that it is no desktop's. Checked by
+  `a_headset_and_interlaced_modes_are_not_driven`.
 
 ## Not built yet
 

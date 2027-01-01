@@ -170,6 +170,8 @@ fn neutral(property: &Property) -> Option<u64> {
         "rotation" => property.value("rotate-0"),
         "pixel blend mode" => property.value("Pre-multiplied"),
         "SCALING_FILTER" | "Colorspace" => property.value("Default"),
+        "color format" => property.value("AUTO"),
+        "COLOR_PIPELINE" => property.value("Bypass"),
         "Broadcast RGB" => property.value("Automatic"),
         "Content Protection" => property.value("Undesired"),
         "content type" => property.value("No Data"),

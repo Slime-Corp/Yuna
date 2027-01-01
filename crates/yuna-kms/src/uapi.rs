@@ -260,6 +260,8 @@ numbers! {
         DRM_CAP_ADDFB2_MODIFIERS: u64 = 0x10,
         /// Asks for the atomic calls, and for every plane with them.
         DRM_CLIENT_CAP_ATOMIC: u64 = 3,
+        /// Asks for the property of a plane that is its chain of colour operations.
+        DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE: u64 = 7,
         /// A flip is done.
         DRM_EVENT_FLIP_COMPLETE: u32 = 2,
         /// The mode that the monitor prefers, in `type`.

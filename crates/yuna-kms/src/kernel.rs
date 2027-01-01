@@ -281,7 +281,8 @@ pub trait Kernel {
     /// The driver's name: `amdgpu`.
     fn driver(&self) -> Result<String>;
 
-    /// Asks for the atomic calls, and that every plane be told: `EOPNOTSUPP` from a driver without them. To be
+    /// Asks for the atomic calls, and that every plane be told, with its chain of colour operations where the kernel has
+    /// them: `EOPNOTSUPP` from a driver without the atomic calls. To be
     /// called before any other: [`Kernel::planes`] and [`Kernel::properties`] tell less without it, and
     /// [`Kernel::commit`] is refused. A virtual machine's card whose cursor has a hot spot still hides its
     /// cursor's plane.

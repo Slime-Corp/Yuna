@@ -88,6 +88,8 @@ struct Driven {
     drive: Drive,
     /// Whether the kernel drives it so: it refused, or was not asked yet.
     lit: bool,
+    /// The mode that it is to have, while `drive` has not got it: it could not be asked of the kernel.
+    wanted: Option<Mode>,
     /// Its clock began anew: what was learnt of it is past. The screen takes it back.
     restarted: bool,
     /// The flips that the kernel told and that the screen has not heard of yet.
@@ -144,6 +146,10 @@ impl<K: Kernel + 'static> Display<K> {
     pub fn look_again(&mut self) {
         let mut card = self.card.borrow_mut();
         card.find_unplugged();
+        if card.away {
+            // All is lit again once it is back.
+            return;
+        }
         for id in card.badly_linked() {
             if let Err(why) = card.light(id) {
                 tracing::error!(output = id.0, %why, "a monitor whose link failed stays dark");
@@ -157,7 +163,7 @@ impl<K: Kernel + 'static> Display<K> {
         let mut card = self.card.borrow_mut();
         (card.away, card.ours) = (false, false);
         if let Err(why) = card.light_all() {
-            tracing::error!(%why, "the monitors stay dark");
+            tracing::error!(%why, "not every monitor is lit again");
         }
         for driven in card.driven.values_mut() {
             driven.back = true;
@@ -316,7 +322,9 @@ impl<K: Kernel> Held<K> {
     /// when the display is Yuna's already.
     fn light(&mut self, id: OutputId) -> Result<(), Errno> {
         if !self.ours {
-            return self.light_all();
+            let done = self.light_all();
+            let is_lit = self.driven.get(&id).is_some_and(|driven| driven.lit);
+            return if is_lit { Ok(()) } else { done };
         }
         let Some(driven) = self.driven.get(&id) else {
             return Ok(());
@@ -331,16 +339,40 @@ impl<K: Kernel> Held<K> {
     }
 
     /// Has the kernel drive every monitor, and nothing else, and waits until it does. One that left is left out: the
-    /// kernel may refuse the others with it.
+    /// kernel may refuse the others with it. When it refuses the whole all the same, it drives those that it takes, in
+    /// their order, and why it refuses the others is given.
     fn light_all(&mut self) -> Result<(), Errno> {
         self.find_unplugged();
-        let done = self.change(Scope::All, &self.drives(), Commit::Settle);
-        self.ours = done.is_ok();
+        let mut drives = self.drives();
+        let done = self.change(Scope::All, &drives, Commit::Settle);
+        let mut are_set = done;
+        if done.is_err() && done != Err(Errno::ACCESS) {
+            drives = self.those_that_fit(drives);
+            are_set = self.change(Scope::All, &drives, Commit::Settle);
+        }
+        self.ours = are_set.is_ok();
         for driven in self.driven.values_mut() {
-            driven.lit = done.is_ok() && !driven.unplugged;
+            let mut set = drives.iter();
+            let is_set = set.any(|drive| drive.connector == driven.drive.connector);
+            driven.lit = self.ours && is_set && driven.wanted.is_none();
             driven.restarted = true;
         }
-        self.note(done)
+        self.note(are_set)?;
+        done
+    }
+
+    /// Those of `drives` that the kernel takes together, the first ones first.
+    fn those_that_fit(&self, drives: Vec<Drive>) -> Vec<Drive> {
+        let mut fit = Vec::new();
+        for drive in drives {
+            fit.push(drive);
+            let test = Commit::Test { may_go_dark: true };
+            if let Err(why) = self.change(Scope::All, &fit, test) {
+                tracing::error!(connector = drive.connector.0, %why, "a monitor stays dark");
+                fit.pop();
+            }
+        }
+        fit
     }
 
     /// Takes note of who has the display, by what a commit gave.

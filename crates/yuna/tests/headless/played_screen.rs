@@ -224,6 +224,38 @@ fn a_frame_that_never_shows_is_drawn_again() {
     assert_rests(&mut story.compositor);
 }
 
+/// A screen that takes every frame and shows none has its output drawn ten times more, then rests, though nobody asks
+/// when those showed; the next change is drawn.
+#[test]
+fn a_screen_that_never_shows_is_tried_ten_times_then_rests() {
+    let mut story = Story::new(ClockMode::Manual);
+    let before = story.last_frame();
+    story.player.lose(OUTPUT, u32::MAX);
+    story.commit(BLUE);
+    let later = story.compositor.now() + Duration::from_secs(60);
+    advance_to(&mut story.compositor, &mut story.client, later);
+    assert_eq!(story.outcomes_since(before), [FrameOutcome::Failed; 11]);
+    assert_rests(&mut story.compositor);
+
+    story.player.lose(OUTPUT, 0);
+    story.commit(RED);
+    story.settle();
+    assert_eq!(
+        story.outcomes_since(before).last(),
+        Some(&FrameOutcome::Drawn)
+    );
+    assert_eq!(story.shown_on(OUTPUT), RED_SHOWN);
+    assert_rests(&mut story.compositor);
+
+    // One that showed has the tries counted from the start.
+    let before = story.last_frame();
+    story.player.lose(OUTPUT, u32::MAX);
+    story.commit(BLUE);
+    let later = story.compositor.now() + Duration::from_secs(60);
+    advance_to(&mut story.compositor, &mut story.client, later);
+    assert_eq!(story.outcomes_since(before), [FrameOutcome::Failed; 11]);
+}
+
 /// While another program has the display, a frame is lost and nothing is tried again: Yuna rests. Once it is back, the
 /// output is drawn whole at once, though nothing changed since.
 #[test]
