@@ -196,7 +196,7 @@ pub(super) struct X11Window {
     pub(super) menu: Option<MenuPlace>,
     /// When its surface was last called back while it was a menu no output drew.
     pub(super) menu_frame_sent: Option<Duration>,
-    /// The size of what it last drew, in X11 pixels, while it is a menu that several outputs may show.
+    /// The size of what it last drew, in X11 pixels, while it is a menu: several outputs may show it.
     pub(super) menu_drawn: Option<(i32, i32)>,
     /// The sync request and the ping it is waited for (`answers.rs`).
     pub(super) waits: Waits,

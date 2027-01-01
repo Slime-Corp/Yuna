@@ -735,9 +735,6 @@ impl State {
     /// draw again. If its size changed, the others may have shown it until now: they look, and draw if they
     /// did.
     fn x11_menu_changed_beside(&mut self, server: u64, window: Window, surface: &WlSurface) {
-        if self.outputs.len() < 2 {
-            return;
-        }
         let Some(record) = self.x11.servers.get_mut(&server) else {
             return;
         };
@@ -745,8 +742,12 @@ impl State {
         let Some(x11_window) = record.windows.get_mut(&window) else {
             return;
         };
+        // Kept with one output too: another may come back.
         let is_resized = std::mem::replace(&mut x11_window.menu_drawn, size) != size;
         let seat = Some(record.seat);
+        if self.outputs.len() < 2 {
+            return;
+        }
         let beside =
             |output: &&OutputState| Some(output.seat) == seat && !output.is_to_be_covered();
         let shows = |output: &OutputState| {
