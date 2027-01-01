@@ -11,6 +11,7 @@ publish.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+proptest.workspace = true
 # The example waits for the kernel's events.
 rustix = { workspace = true, features = ["event"] }
 

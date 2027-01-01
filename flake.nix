@@ -138,6 +138,10 @@
         YUNA_LIBDRM_HEADERS = "${pkgs.lib.getDev pkgs.libdrm}/include/libdrm";
         YUNA_LIBDRM = "${pkgs.lib.getLib pkgs.libdrm}/lib";
 
+        # libdisplay-info, which judges Yuna's reading of a monitor's EDID there too, and the real EDIDs of its own tests.
+        YUNA_LIBDISPLAY_INFO = "${pkgs.lib.getLib pkgs.libdisplay-info}/lib";
+        YUNA_LIBDISPLAY_INFO_EDIDS = "${pkgs.libdisplay-info.src}/test/data";
+
         # The official descriptions of Wayland's protocols, from which crates/yuna-wayland-generator
         # writes Yuna's code of them: the core's comes with libwayland's sources.
         YUNA_WAYLAND_XML = "${pkgs.wayland-scanner.out}/share/wayland";
