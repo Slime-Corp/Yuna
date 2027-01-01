@@ -18,12 +18,12 @@ use crate::kernel::{
 };
 use crate::uapi::{
     Argument, Atomic, CardResources, CloseFramebuffer, CreateBlob, DRM_CAP_ADDFB2_MODIFIERS,
-    DRM_CLIENT_CAP_ATOMIC, DRM_EVENT_FLIP_COMPLETE, DRM_MODE_ATOMIC_ALLOW_MODESET,
-    DRM_MODE_ATOMIC_NONBLOCK, DRM_MODE_ATOMIC_TEST_ONLY, DRM_MODE_FB_MODIFIERS,
-    DRM_MODE_PAGE_FLIP_EVENT, DRM_MODE_PROP_BITMASK, DRM_MODE_PROP_ENUM, DestroyBlob, EventHeader,
-    EventVblank, FramebufferCommand, GemClose, GetBlob, GetCap, GetConnector, GetEncoder, GetPlane,
-    GetProperty, ModeInfo, ObjectProperties, PlaneResources, PrimeHandle, PropertyEnum,
-    SetClientCap, Version, text,
+    DRM_CLIENT_CAP_ATOMIC, DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE, DRM_EVENT_FLIP_COMPLETE,
+    DRM_MODE_ATOMIC_ALLOW_MODESET, DRM_MODE_ATOMIC_NONBLOCK, DRM_MODE_ATOMIC_TEST_ONLY,
+    DRM_MODE_FB_MODIFIERS, DRM_MODE_PAGE_FLIP_EVENT, DRM_MODE_PROP_BITMASK, DRM_MODE_PROP_ENUM,
+    DestroyBlob, EventHeader, EventVblank, FramebufferCommand, GemClose, GetBlob, GetCap,
+    GetConnector, GetEncoder, GetPlane, GetProperty, ModeInfo, ObjectProperties, PlaneResources,
+    PrimeHandle, PropertyEnum, SetClientCap, Version, text,
 };
 
 /// How many times an array is asked again because it grew meanwhile, a call because a signal or the driver cut it
@@ -209,12 +209,18 @@ impl Kernel for Card {
     }
 
     fn ask_for_atomic(&self) -> Result<()> {
-        let capability = DRM_CLIENT_CAP_ATOMIC;
-        self.ask(SetClientCap {
-            capability,
-            value: 1,
-        })?;
-        Ok(())
+        let ask = |capability| {
+            self.ask(SetClientCap {
+                capability,
+                value: 1,
+            })
+        };
+        ask(DRM_CLIENT_CAP_ATOMIC)?;
+        // Refused by a kernel before 6.19, which has none; and by a driver without the atomic calls.
+        match ask(DRM_CLIENT_CAP_PLANE_COLOR_PIPELINE) {
+            Ok(_) | Err(Errno::INVAL | Errno::OPNOTSUPP) => Ok(()),
+            Err(why) => Err(why),
+        }
     }
 
     fn takes_modifiers(&self) -> Result<bool> {
@@ -505,6 +511,7 @@ impl Kernel for Card {
         let (way, token, may_go_dark) = match commit {
             Commit::Test { may_go_dark } => (DRM_MODE_ATOMIC_TEST_ONLY, None, may_go_dark),
             Commit::Show { token, may_go_dark } => (DRM_MODE_ATOMIC_NONBLOCK, token, may_go_dark),
+            Commit::Settle => (0, None, true),
         };
         let told = token.map_or(0, |_| DRM_MODE_PAGE_FLIP_EVENT);
         let dark = if may_go_dark {

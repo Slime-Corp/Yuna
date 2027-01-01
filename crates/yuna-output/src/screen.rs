@@ -14,11 +14,22 @@
 //!    ([`News::Shown`]), the one promised or a later one. A core that has nobody to tell asks nothing, so
 //!    that nothing wakes for it.
 //!
+//! A frame that shows at no refresh after all is told too ([`News::Failed`]), if the core asked; and while another
+//! program has the display, no frame is refused: the screen is away ([`NotShown::Away`]), until it tells that it is
+//! back ([`News::Back`]).
+//!
+//! # Monitors
+//!
+//! A backend either makes the screens that it is asked for ([`Backend::open`]), or has those of the monitors that are
+//! plugged in ([`Backend::monitors`]), each opened by its name ([`Backend::open_on`]). Several monitors are asked for
+//! together first ([`Backend::fitting`]): a card may drive each of them, and not all at once.
+//!
 //! # What the core holds, whatever the backend
 //!
 //! It names no backend but where one is chosen, and asks none what it is.
 
 use std::fmt;
+use std::os::fd::BorrowedFd;
 use std::time::Duration;
 
 use yuna_types::{FrameId, OutputId};
@@ -35,6 +46,53 @@ pub trait Backend: fmt::Debug {
     /// dropped.
     fn open(&mut self, id: OutputId, mode: Mode, now: Duration)
     -> Result<Box<dyn Screen>, Refused>;
+
+    /// The file that is readable when a screen may have news at a time that it did not give; none for a backend that has
+    /// no such file.
+    fn file(&self) -> Option<BorrowedFd<'_>> {
+        None
+    }
+
+    /// The monitors plugged in, looked at anew; none for a backend that makes its screens.
+    fn monitors(&mut self) -> Vec<Monitor> {
+        Vec::new()
+    }
+
+    /// What can be driven of `wanted` and of the screens open already, all at once: all of it if it can, else less, in
+    /// the same order.
+    fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
+        wanted
+    }
+
+    /// Opens the screen of output `id` on a monitor that [`Backend::monitors`] told, as [`Backend::open`] does.
+    fn open_on(
+        &mut self,
+        _id: OutputId,
+        wanted: &Wanted,
+        _now: Duration,
+    ) -> Result<Box<dyn Screen>, Refused> {
+        Err(Refused(format!("there is no monitor {}", wanted.monitor)))
+    }
+}
+
+/// A monitor that is plugged in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Monitor {
+    /// What it is. Its name is its connector's.
+    pub identity: Identity,
+    /// The modes it can be driven at, the one it prefers first. Never empty.
+    pub modes: Vec<Mode>,
+    /// Its size in millimetres; zeros when it tells none.
+    pub millimetres: (u32, u32),
+}
+
+/// A monitor to drive, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    /// Its name ([`Identity::name`]).
+    pub monitor: String,
+    /// One of its modes.
+    pub mode: Mode,
 }
 
 /// What shows one output's frames.
@@ -57,8 +115,8 @@ pub trait Screen: fmt::Debug {
     /// another at, one that came late and that the core did not ask about included.
     fn show(&mut self, frame: Show) -> Result<RefreshAt, NotShown>;
 
-    /// When it will have news on the core's clock; none when it has none coming, or calls the core itself
-    /// ([`Backend::start`]).
+    /// When it will have news on the core's clock, at the latest; none when it has none coming, or tells of them
+    /// itself ([`Backend::start`], [`Backend::file`]).
     fn next_news(&self) -> Option<Duration>;
 
     /// Its next news at `now`, oldest first; none once all are told.
@@ -103,6 +161,8 @@ pub enum NotShown {
     Busy,
     /// The screen does not take it.
     Refused(Refused),
+    /// Another program has the display: the frame is lost without having failed, as any given before [`News::Back`].
+    Away,
 }
 
 /// Why a screen refuses, in a sentence's end: "the plane is taken".
@@ -127,6 +187,14 @@ pub enum News {
         /// The refresh it showed at, the one promised or a later one.
         at: RefreshAt,
     },
+    /// A frame that the core asked about did not show, and will not: it failed, as one refused.
+    Failed {
+        /// The frame.
+        frame: FrameId,
+    },
+    /// The display is Yuna's again, after [`NotShown::Away`]: the screen shows nothing of what it did, and is to be
+    /// given a whole frame.
+    Back,
     /// The screen is gone, unplugged: it refuses every frame, and tells nothing more.
     Lost,
 }

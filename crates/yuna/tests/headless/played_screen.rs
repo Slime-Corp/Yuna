@@ -10,7 +10,7 @@ use yuna_core::{
     AGENT_SEAT, CaptureSize, CaptureTarget, Compositor, Config, Error, FrameOutcome, FrameRecord,
     HeldFrames, OutputMode, PageLimits,
 };
-use yuna_headless::{PlayedScreens, Player};
+use yuna_headless::{GIVES_UP_AFTER, PlayedScreens, Player};
 use yuna_ipc::{Caller, Command, Done, OutputSettings, Refusal};
 use yuna_motion::{Change, Motion};
 use yuna_types::{Direction, OutputId, PixelRect, WindowId};
@@ -190,6 +190,107 @@ fn a_frame_refused_is_drawn_again_a_second_later() {
     );
     assert_eq!(story.player.shown(OUTPUT).len(), taken + 1);
     assert_eq!(story.shown_on(OUTPUT), BLUE_SHOWN);
+    assert_rests(&mut story.compositor);
+}
+
+/// A frame that its screen takes and never shows has failed once the screen says so: its client is told that it did not
+/// show, its record follows, and the output is drawn again, whole, a second later.
+#[test]
+fn a_frame_that_never_shows_is_drawn_again() {
+    let mut story = Story::new(ClockMode::Manual);
+    let before = story.last_frame();
+    story.player.lose(OUTPUT, 1);
+    story.commit(BLUE);
+    story.settle();
+    assert_eq!(story.feedback(), [], "its screen may show it still");
+    let later = story.compositor.now() + GIVES_UP_AFTER;
+    advance_to(&mut story.compositor, &mut story.client, later);
+    story.client.roundtrip(&mut story.compositor);
+    assert_eq!(story.feedback(), [Feedback::Discarded]);
+    let failed = &story.frames_since(before)[0];
+    assert_eq!(
+        (failed.outcome, failed.presented),
+        (FrameOutcome::Failed, None)
+    );
+
+    let later = story.compositor.now() + Duration::from_secs(1);
+    advance_to(&mut story.compositor, &mut story.client, later);
+    story.settle();
+    assert_eq!(
+        story.outcomes_since(before),
+        [FrameOutcome::Failed, FrameOutcome::Drawn]
+    );
+    assert_eq!(story.shown_on(OUTPUT), BLUE_SHOWN);
+    assert_rests(&mut story.compositor);
+}
+
+/// A screen that takes every frame and shows none has its output drawn ten times more, then rests, though nobody asks
+/// when those showed; the next change is drawn.
+#[test]
+fn a_screen_that_never_shows_is_tried_ten_times_then_rests() {
+    let mut story = Story::new(ClockMode::Manual);
+    let before = story.last_frame();
+    story.player.lose(OUTPUT, u32::MAX);
+    story.commit(BLUE);
+    let later = story.compositor.now() + Duration::from_secs(60);
+    advance_to(&mut story.compositor, &mut story.client, later);
+    assert_eq!(story.outcomes_since(before), [FrameOutcome::Failed; 11]);
+    assert_rests(&mut story.compositor);
+
+    story.player.lose(OUTPUT, 0);
+    story.commit(RED);
+    story.settle();
+    assert_eq!(
+        story.outcomes_since(before).last(),
+        Some(&FrameOutcome::Drawn)
+    );
+    assert_eq!(story.shown_on(OUTPUT), RED_SHOWN);
+    assert_rests(&mut story.compositor);
+
+    // One that showed has the tries counted from the start.
+    let before = story.last_frame();
+    story.player.lose(OUTPUT, u32::MAX);
+    story.commit(BLUE);
+    let later = story.compositor.now() + Duration::from_secs(60);
+    advance_to(&mut story.compositor, &mut story.client, later);
+    assert_eq!(story.outcomes_since(before), [FrameOutcome::Failed; 11]);
+}
+
+/// While another program has the display, a frame is lost and nothing is tried again: Yuna rests. Once it is back, the
+/// output is drawn whole at once, though nothing changed since.
+#[test]
+fn a_display_taken_back_is_no_failure() {
+    let mut story = Story::new(ClockMode::Manual);
+    let before = story.last_frame();
+    // One that failed just before waits to be drawn again: it is not either.
+    story.player.refuse(OUTPUT, 1);
+    story.commit(BLUE);
+    story.settle();
+    story.player.take_back(OUTPUT, true);
+    story.commit(RED);
+    story.settle();
+    assert_eq!(story.feedback(), [Feedback::Discarded, Feedback::Discarded]);
+    let lost = [FrameOutcome::Failed, FrameOutcome::Failed];
+    assert_eq!(story.outcomes_since(before), lost);
+    assert_rests(&mut story.compositor);
+
+    let taken = story.player.shown(OUTPUT).len();
+    story.player.take_back(OUTPUT, false);
+    story.round();
+    story.settle();
+    assert_eq!(story.player.shown(OUTPUT).len(), taken + 1);
+    assert_eq!(
+        story.outcomes_since(before)[2..],
+        [FrameOutcome::Drawn],
+        "drawn once"
+    );
+    // Nor does it matter that no frame was given meanwhile.
+    story.player.take_back(OUTPUT, true);
+    story.player.take_back(OUTPUT, false);
+    story.round();
+    story.settle();
+    assert_eq!(story.player.shown(OUTPUT).len(), taken + 2);
+    assert_eq!(story.shown_on(OUTPUT), RED_SHOWN);
     assert_rests(&mut story.compositor);
 }
 
@@ -486,6 +587,27 @@ fn a_frame_shown_late_is_told_when_it_showed() {
     let presented = frames[0].presented.expect("it showed");
     assert_eq!((frames.len(), presented.seq), (1, k + 1));
     assert!(frames[0].is_late());
+    assert_rests(&mut story.compositor);
+}
+
+/// A screen that tells sooner than it said it might, as one whose kernel wakes Yuna, leaves nothing to wake for.
+#[test]
+fn a_screen_that_tells_before_it_said_is_heard_once() {
+    let mut story = Story::new(ClockMode::Manual);
+    let start = story.start;
+    let k = story.at_a_refresh();
+    story.player.say_late_when_it_tells(OUTPUT, true);
+    story.commit(BLUE);
+    advance_to(
+        &mut story.compositor,
+        &mut story.client,
+        boundary(start, k + 1),
+    );
+    assert_eq!(story.feedback(), []);
+    story.player.wake();
+    story.round();
+    story.client.roundtrip(&mut story.compositor);
+    assert_eq!(story.feedback(), [presented_at(start, k)]);
     assert_rests(&mut story.compositor);
 }
 
@@ -808,8 +930,10 @@ enum Step {
     },
     Busy(u32),
     Late(u32),
+    Lost(u32),
     Refuse,
     PlaneTaken(bool),
+    DisplayTaken(bool),
     Mode {
         rate: f64,
         small: bool,
@@ -827,8 +951,10 @@ fn step() -> impl Strategy<Value = Step> {
         5 => any::<bool>().prop_map(|blue| Step::Commit { blue }),
         1 => (1..5u32).prop_map(Step::Busy),
         1 => (1..3u32).prop_map(Step::Late),
+        1 => (1..3u32).prop_map(Step::Lost),
         1 => Just(Step::Refuse),
         1 => any::<bool>().prop_map(Step::PlaneTaken),
+        1 => any::<bool>().prop_map(Step::DisplayTaken),
         2 => (rates, any::<bool>(), any::<bool>())
             .prop_map(|(rate, small, vrr)| Step::Mode { rate, small, vrr }),
         1 => Just(Step::Replug),
@@ -854,8 +980,13 @@ fn whatever_the_screens_do(steps: &[Step]) {
             }
             Step::Busy(times) => story.player.be_busy(output, times),
             Step::Late(frames) => story.player.be_late(output, frames),
+            Step::Lost(frames) => story.player.lose(output, frames),
             Step::Refuse => story.player.refuse(output, 1),
             Step::PlaneTaken(taken) => story.player.take_plane(output, taken),
+            Step::DisplayTaken(taken) => {
+                story.player.take_back(output, taken);
+                story.round();
+            }
             Step::Mode { rate, small, vrr } => {
                 let (width, height) = if small { (1280, 720) } else { (1920, 1080) };
                 let mode = OutputMode::new(width, height, rate, 1.0).expect("a mode");
@@ -888,7 +1019,10 @@ fn whatever_the_screens_do(steps: &[Step]) {
     story.player.be_busy(output, 0);
     story.player.be_late(output, 0);
     story.player.refuse(output, 0);
+    story.player.lose(output, 0);
     story.player.take_plane(output, false);
+    story.player.take_back(output, false);
+    story.round();
     // An output that failed ten times waits for its next change.
     story.commit(if blue_last { BLUE } else { RED });
     commits += 1;
