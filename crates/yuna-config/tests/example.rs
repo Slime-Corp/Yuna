@@ -34,7 +34,7 @@ fn the_example_is_read_without_an_error_and_names_what_waits() {
         .collect();
     assert_eq!(warnings.len(), reading.messages.len(), "each is told once");
     let expected = [
-        ("`output`", "M2.31"),
+        ("`output`", "M2.35"),
         ("`input`", "M2.33"),
         ("`environment`", "M2.32"),
         ("`shell`", "M2.32"),

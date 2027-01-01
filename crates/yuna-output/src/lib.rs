@@ -28,5 +28,7 @@ mod vrr;
 
 pub use mode::{InvalidMode, Mode};
 pub use schedule::{Aim, Ask, DRAWING_FLOOR, DRAWING_WINDOW, Drawings, LEAD_MARGIN};
-pub use screen::{Backend, Identity, Monitor, News, NotShown, Refused, Screen, Show, Wanted};
+pub use screen::{
+    Backend, Changed, Identity, Monitor, News, NotShown, Refused, Screen, Show, Wanted,
+};
 pub use timing::{RefreshAt, RefreshLength, Timing, later};

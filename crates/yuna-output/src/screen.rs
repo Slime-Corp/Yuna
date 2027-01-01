@@ -22,7 +22,8 @@
 //!
 //! A backend either makes the screens that it is asked for ([`Backend::open`]), or has those of the monitors that are
 //! plugged in ([`Backend::monitors`]), each opened by its name ([`Backend::open_on`]). Several monitors are asked for
-//! together first ([`Backend::fitting`]): a card may drive each of them, and not all at once.
+//! together first ([`Backend::fitting`]): a card may drive each of them, and not all at once. When one comes or leaves,
+//! or can no more be driven as it is, the backend wakes the core, which asks it all of this again ([`Backend::changed`]).
 //!
 //! # What the core holds, whatever the backend
 //!
@@ -47,9 +48,20 @@ pub trait Backend: fmt::Debug {
     fn open(&mut self, id: OutputId, mode: Mode, now: Duration)
     -> Result<Box<dyn Screen>, Refused>;
 
-    /// The file that is readable when a screen may have news at a time that it did not give; none for a backend that has
-    /// no such file.
+    /// The file that is readable when a screen may have news at a time that it did not give, or when the monitors
+    /// changed; none for a backend that has no such file.
     fn file(&self) -> Option<BorrowedFd<'_>> {
+        None
+    }
+
+    /// Whether its screens are monitors: [`Backend::open`] then makes none.
+    fn has_monitors(&self) -> bool {
+        false
+    }
+
+    /// What may have changed of the monitors since it was last asked, if anything did; asked as the core is woken, before
+    /// it asks each screen for its news. Nothing while another program has the display: the answer waits until it is back.
+    fn changed(&mut self) -> Option<Changed> {
         None
     }
 
@@ -59,8 +71,11 @@ pub trait Backend: fmt::Debug {
     }
 
     /// What can be driven of `wanted` and of the screens open already, all at once: all of it if it can, else less, in
-    /// the same order.
-    fn fitting(&mut self, wanted: Vec<Wanted>) -> Vec<Wanted> {
+    /// the same order. `wanted` may name the monitor of an open screen, one that is dark ([`Screen::is_dark`]), to know
+    /// what it can be driven at instead. The screens of `leaving` count for nothing: the core closes them before it opens
+    /// the others. Those that are neither stay as they are.
+    fn fitting(&mut self, wanted: Vec<Wanted>, leaving: &[OutputId]) -> Vec<Wanted> {
+        let _ = leaving;
         wanted
     }
 
@@ -95,6 +110,15 @@ pub struct Wanted {
     pub mode: Mode,
 }
 
+/// What may have changed of the monitors ([`Backend::changed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Changed {
+    /// Something asked of a monitor was refused: it may take less.
+    Refused,
+    /// A monitor came or left, or the display is back: what was refused before may be taken now.
+    Anew,
+}
+
 /// What shows one output's frames.
 pub trait Screen: fmt::Debug {
     /// What it is, as clients are told.
@@ -102,6 +126,11 @@ pub trait Screen: fmt::Debug {
 
     /// When a frame would show on it, as it is driven now.
     fn timing(&self) -> &Timing;
+
+    /// Whether its monitor shows nothing, as it cannot be driven as it was asked: each frame is refused.
+    fn is_dark(&self) -> bool {
+        false
+    }
 
     /// Whether it can be driven at `mode`: asked before anything changes.
     fn test(&self, mode: Mode) -> Result<(), Refused>;
@@ -140,7 +169,7 @@ pub struct Identity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Show {
     /// The frame. One given again because the screen was busy keeps its id; the image shown already, given
-    /// again to keep a VRR panel's pace, has the id of the refresh that found nothing to draw.
+    /// again to keep a VRR panel's pace or as somebody asks when it shows, has the id of the refresh that found nothing to draw.
     pub frame: FrameId,
     /// The time it is given at.
     pub now: Duration,

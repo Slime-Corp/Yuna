@@ -292,6 +292,7 @@ impl Driver {
     fn start(options: &Options) -> Result<Driver, String> {
         let compositor = Compositor::new(Config {
             outputs: vec![options.mode],
+            monitors: Vec::new(),
             device: if options.gpu {
                 Device::Gpu(None)
             } else {

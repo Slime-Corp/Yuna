@@ -49,7 +49,8 @@
 //!    something new, whether this one drew, found nothing changed or failed: the last frame is
 //!    the arrangement, and then nothing is armed. Under VRR, a refresh of the motion that found
 //!    nothing changed shows its frame again, so that the panel refreshes where the loop counts
-//!    a refresh and the motion keeps the shortest refresh.
+//!    a refresh and the motion keeps the shortest refresh. So does any refresh that found nothing to
+//!    draw and has presentation feedback to send: that says when the frame showed again.
 //!
 //! What a client is told follows its place, not its drawn rectangle: a window is told it is
 //! visible, `enter` and full-rate callbacks, when its place comes onto the output, at an
@@ -101,7 +102,6 @@ use crate::output::OutputState;
 use crate::presentation::TakenFeedback;
 use crate::rest::{DrawCause, Source, Wake};
 use crate::shell::{Told, id_of};
-use crate::showing::Presented;
 use crate::state::State;
 use crate::xwayland::ShownMenus;
 
@@ -596,13 +596,15 @@ impl State {
                 // While a motion runs, a VRR panel is shown the same frame again, so that it
                 // refreshes where this refresh is counted and keeps the motion's pace: shown
                 // nothing, it would show the next frame sooner than a shortest refresh after this
-                // one, and after a few such refreshes insert its own below its range. Otherwise
-                // content updates show with the frame this refresh aimed at.
-                if output.in_motion && output.screen.timing().is_variable() {
+                // one, and after a few such refreshes insert its own below its range. So is any screen
+                // whose refresh a client asked about: it alone knows when the frame before showed.
+                let paces = output.in_motion && output.screen.timing().is_variable();
+                if paces || refreshed.feedback.is_some() {
                     self.show_unchanged(index, refreshed);
                 } else {
                     self.need_not_draw_again(index);
-                    self.end_refresh(index, refreshed, None, Presented::AsAimed);
+                    let aimed = refreshed.running.aimed;
+                    self.end_refresh(index, refreshed, None, aimed);
                 }
             }
             Err(error) => {

@@ -69,8 +69,11 @@ pub enum Source {
     ClientFence,
     /// The GPU is done with a frame of Yuna's (`flights.rs`), with the Vulkan renderer.
     FrameDone,
-    /// An output's screen has something to tell that no time told: it is gone (`showing.rs`).
+    /// An output's screen, or what shows them, has something to tell that no time told: one is gone, or the monitors
+    /// changed (`showing.rs`, `monitors.rs`).
     Screen,
+    /// The display's file: the kernel tells something, that a frame showed on a monitor (`showing.rs`).
+    Display,
     /// A capture's memory was made, or its pixels copied and written (`capture_task.rs`).
     CaptureCopied,
     /// A cursor that a program names was read from its theme, for a capture (`named_cursors.rs`).
@@ -175,7 +178,7 @@ pub enum Source {
 
 impl Source {
     /// How many there are.
-    pub const COUNT: usize = 50;
+    pub const COUNT: usize = 51;
 
     /// Every source, in the order results give them.
     pub const ALL: [Source; Source::COUNT] = [
@@ -184,6 +187,7 @@ impl Source {
         Source::ClientFence,
         Source::FrameDone,
         Source::Screen,
+        Source::Display,
         Source::CaptureCopied,
         Source::CursorRead,
         Source::SocketPause,
@@ -239,6 +243,7 @@ impl Source {
             Source::ClientFence => "client_fence",
             Source::FrameDone => "frame_done",
             Source::Screen => "screen",
+            Source::Display => "display",
             Source::CaptureCopied => "capture_copied",
             Source::CursorRead => "cursor_read",
             Source::SocketPause => "socket_pause",

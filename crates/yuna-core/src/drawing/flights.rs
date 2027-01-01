@@ -60,7 +60,7 @@ use crate::output::MAX_OUTPUTS;
 use crate::presentation::TakenFeedback;
 use crate::rest::PendingCauses;
 use crate::session_lock::LockNumber;
-use crate::showing::{Drawing, Presented, ToShow};
+use crate::showing::{Drawing, ToShow};
 use crate::state::State;
 
 /// The most frames the GPU is given and not done with: one an output, and as many of outputs that
@@ -625,7 +625,7 @@ impl State {
         self.show_frame(index, to_show);
     }
 
-    /// Ends output `index`'s refresh, shown as `presented` says: records it, copies the captures its
+    /// Ends output `index`'s refresh, shown `at` one: records it, copies the captures its
     /// frame was to serve, and holds its presentation feedback until then. `drawn` is when its
     /// frame was drawn; none when nothing had changed.
     pub(crate) fn end_refresh(
@@ -633,12 +633,8 @@ impl State {
         index: usize,
         mut refreshed: Refreshed,
         drawn: Option<Duration>,
-        presented: Presented,
+        at: RefreshAt,
     ) {
-        let at = match presented {
-            Presented::AsAimed => refreshed.running.aimed,
-            Presented::Promised(at) => at,
-        };
         let outcome = match drawn {
             Some(_) => FrameOutcome::Drawn,
             None => FrameOutcome::Unchanged,
@@ -659,7 +655,7 @@ impl State {
         self.copy_captures(id, frame, at);
         // Nothing to tell: no deadline, so that a frame nobody asked feedback for wakes nothing.
         if feedback.is_some() || lock.is_some() {
-            self.hold_feedback(index, (feedback, lock), frame, (at, presented));
+            self.hold_feedback(index, (feedback, lock), frame, at);
         }
     }
 

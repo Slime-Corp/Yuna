@@ -16,7 +16,7 @@ A colon after a name below stands for the braces of the file: `layout: gaps` is 
 
 A monitor, by the connector it is plugged in, such as "DP-2". Once for each monitor.
 
-*Not built yet: M2.31.*
+*Not built yet: M2.35.*
 
 - Written: the connector's name, then a block. Example: `output "DP-2" { scale 1.5; }`
 - Without it: each monitor's own mode, side by side

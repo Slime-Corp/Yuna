@@ -210,6 +210,12 @@ impl<K: Kernel> Screen for MonitorScreen<K> {
         &self.timing
     }
 
+    fn is_dark(&self) -> bool {
+        let card = self.card.borrow();
+        let driven = card.driven.get(&self.id);
+        !card.away && driven.is_some_and(|driven| driven.light == Light::Dark)
+    }
+
     fn test(&self, mode: Mode) -> Result<(), Refused> {
         let mut card = self.card.borrow_mut();
         card.test(self.id, &self.identity.name, mode)
