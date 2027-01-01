@@ -1,4 +1,5 @@
-//! Prints what a display device has, by Yuna's own calls, then with `--light` lights its first monitor, black:
+//! Prints what a display device has, by Yuna's own calls, then with `--light` turns its first monitor off, and lights it
+//! again, black:
 //!
 //! ```sh
 //! describe /dev/dri/card0 [--light]
@@ -9,12 +10,12 @@
 //! machine in use.
 
 use std::error::Error;
-use std::os::fd::AsFd;
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use yuna_kms::{
     BlobId, Card, Commit, Connection, Connector, ConnectorId, CrtcId, Event, Kernel, Object,
-    Request,
+    PropertyId, Request,
 };
 
 /// Given back by the kernel, all its bits with it.
@@ -83,6 +84,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if light {
         let (id, connector, crtc) = monitor.ok_or("no monitor is plugged in")?;
+        turn_off(&card, id, crtc)?;
+        println!("turned off {}", connector.name);
         show_black(&card, (id, &connector), crtc)?;
     }
     Ok(())
@@ -106,7 +109,58 @@ fn properties(card: &Card, object: Object) -> Result<String, Box<dyn Error>> {
     Ok(line)
 }
 
-/// Drives `crtc` and its monitor at the first mode, without a picture, and waits for the kernel to say that it shows.
+/// The number of `object`'s property `name`, and its value now.
+fn named(card: &Card, object: Object, name: &str) -> Result<(PropertyId, u64), Box<dyn Error>> {
+    for (id, value) in card.properties(object)? {
+        if card.property(id)?.name == name {
+            return Ok((id, value));
+        }
+    }
+    Err(format!("{object:?} has no {name}").into())
+}
+
+/// Takes everything off `crtc`: the console has lit it, with its text on a plane.
+fn turn_off(card: &Card, id: ConnectorId, crtc: CrtcId) -> Result<(), Box<dyn Error>> {
+    let (active, was) = named(card, Object::Crtc(crtc), "ACTIVE")?;
+    if was != 1 {
+        return Err("the console lit no screen: there is nothing to turn off".into());
+    }
+    let mut request = Request::new();
+    request.set(Object::Crtc(crtc), active, 0);
+    request.set(
+        Object::Crtc(crtc),
+        named(card, Object::Crtc(crtc), "MODE_ID")?.0,
+        0,
+    );
+    let connector = Object::Connector(id);
+    request.set(connector, named(card, connector, "CRTC_ID")?.0, 0);
+    for plane in card.planes()?.into_iter().map(Object::Plane) {
+        let (shown_on, value) = named(card, plane, "CRTC_ID")?;
+        if value == u64::from(crtc.0) {
+            request.set(plane, shown_on, 0);
+            request.set(plane, named(card, plane, "FB_ID")?.0, 0);
+        }
+    }
+    show(card, &request, crtc)?;
+    if named(card, Object::Crtc(crtc), "ACTIVE")?.1 != 0 {
+        return Err("the CRTC is still on".into());
+    }
+    // It is off and stays so: no flip will come, and the kernel takes no token for one.
+    let again = |token| {
+        let may_go_dark = true;
+        card.commit(&request, Commit::Show { token, may_go_dark })
+    };
+    if again(Some(TOKEN)) != Err(Errno::INVAL) {
+        return Err("a token was taken for a flip that cannot come".into());
+    }
+    again(None)?;
+    if !card.events()?.is_empty() {
+        return Err("a commit without a token told a flip".into());
+    }
+    Ok(())
+}
+
+/// Drives `crtc`, which is off, and its monitor at the first mode, without a picture.
 fn show_black(
     card: &Card,
     (id, connector): (ConnectorId, &Connector),
@@ -117,45 +171,47 @@ fn show_black(
     if card.blob(blob)? != mode.to_bytes() {
         return Err("the kernel gives other bytes back".into());
     }
-    let named = |object, name: &str| -> Result<_, Box<dyn Error>> {
-        for (id, _) in card.properties(object)? {
-            if card.property(id)?.name == name {
-                return Ok(id);
-            }
-        }
-        Err(format!("{object:?} has no {name}").into())
-    };
+    let (monitor, crtc_itself) = (Object::Connector(id), Object::Crtc(crtc));
     let mut request = Request::new();
-    request.set(
-        Object::Connector(id),
-        named(Object::Connector(id), "CRTC_ID")?,
-        crtc.0.into(),
-    );
-    request.set(Object::Crtc(crtc), named(Object::Crtc(crtc), "ACTIVE")?, 1);
-    let mode_id = named(Object::Crtc(crtc), "MODE_ID")?;
-    request.set(Object::Crtc(crtc), mode_id, blob.0.into());
-    card.commit(&request, Commit::Test)?;
-    if !card.events()?.is_empty() {
-        return Err("a test told a flip".into());
+    request.set(monitor, named(card, monitor, "CRTC_ID")?.0, crtc.0.into());
+    request.set(crtc_itself, named(card, crtc_itself, "ACTIVE")?.0, 1);
+    let (mode_id, _) = named(card, crtc_itself, "MODE_ID")?;
+    request.set(crtc_itself, mode_id, blob.0.into());
+    let test = |may_go_dark| card.commit(&request, Commit::Test { may_go_dark });
+    if test(false) != Err(Errno::INVAL) {
+        return Err("a screen was to be lit without going dark first".into());
     }
-    card.commit(
-        &request,
-        Commit::Show {
-            token: TOKEN,
-            may_go_dark: true,
-        },
-    )?;
+    test(true)?;
+    show(card, &request, crtc)?;
     // As soon as it is committed: the kernel keeps what a property points to.
     card.destroy_blob(blob)?;
+    let (_, now) = named(card, crtc_itself, "MODE_ID")?;
+    if card.blob(BlobId(now as u32))? != mode.to_bytes() {
+        return Err("the CRTC has another mode".into());
+    }
+    if named(card, crtc_itself, "ACTIVE")?.1 != 1 {
+        return Err("the CRTC is still off".into());
+    }
+    println!(
+        "lit {} at {}x{}",
+        connector.name, mode.hdisplay, mode.vdisplay
+    );
+    Ok(())
+}
+
+/// Commits `request`, which changes `crtc` alone, and waits for the kernel to say that it shows.
+fn show(card: &Card, request: &Request, crtc: CrtcId) -> Result<(), Box<dyn Error>> {
+    if !card.events()?.is_empty() {
+        return Err("a flip that nobody asked for".into());
+    }
+    let (token, may_go_dark) = (Some(TOKEN), true);
+    card.commit(request, Commit::Show { token, may_go_dark })?;
     let file = card.file().ok_or("a card has a file")?;
     let soon = Timespec {
         tv_sec: 5,
         tv_nsec: 0,
     };
-    poll(
-        &mut [PollFd::new(&file.as_fd(), PollFlags::IN)],
-        Some(&soon),
-    )?;
+    poll(&mut [PollFd::new(&file, PollFlags::IN)], Some(&soon))?;
     let events = card.events()?;
     match events[..] {
         [
@@ -164,20 +220,7 @@ fn show_black(
                 token: TOKEN,
                 ..
             },
-        ] if shown == crtc => {}
-        _ => return Err(format!("no flip of this commit: {events:?}").into()),
+        ] if shown == crtc => Ok(()),
+        _ => Err(format!("no flip of this commit: {events:?}").into()),
     }
-    let now = card.properties(Object::Crtc(crtc))?;
-    let (_, now) = now
-        .into_iter()
-        .find(|(id, _)| *id == mode_id)
-        .ok_or("the property left")?;
-    if card.blob(BlobId(now as u32))? != mode.to_bytes() {
-        return Err("the CRTC has another mode".into());
-    }
-    println!(
-        "lit {} at {}x{}",
-        connector.name, mode.hdisplay, mode.vdisplay
-    );
-    Ok(())
 }

@@ -53,7 +53,7 @@ def wait_for_line(unit: str, text: str) -> None:
 
 
 def story() -> None:
-    with subtest("Yuna's own calls read the played screens, and light one"):
+    with subtest("Yuna's own calls read the played screens, turn one off and light it"):
         machine.wait_for_unit("played-screens.service", timeout=SOON)
         # The machine's only card. greetd shows its login on the console, which takes no display: nobody holds it yet.
         device = run("ls /dev/dri/card*").strip()
@@ -68,7 +68,9 @@ def story() -> None:
         assert kinds == ["type=Cursor", "type=Cursor", "type=Primary", "type=Primary"], planes
         assert all(" IN_FORMATS=" in line and " rotation=rotate-0 " in line for line in planes), planes
         assert any(line.startswith("  mode 1024x768 ") for line in described), described
-        assert described[-1].startswith("lit Virtual-"), described
+        name = described[-1].split()[1]
+        assert name.startswith("Virtual-"), described
+        assert described[-2:] == [f"turned off {name}", f"lit {name} at 1024x768"], described
 
     with subtest("a user logs in through greetd, by the keyboard, and the compositor takes the screens"):
         machine.wait_for_unit("greetd.service", timeout=SOON)

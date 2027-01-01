@@ -13,10 +13,14 @@ itself, without libdrm ([the rule](independence.md#the-boundary)). What the kern
   what decides is tested on a played kernel, and the `unsafe` code is in one file, `crates/yuna-kms/src/card.rs`.
 - **Atomic only.** A change of the display is one `Request`, taken whole or refused whole. Refused: the older calls for a driver without it,
   a second path for hardware that nobody here has.
-- **A call that is cut short is made again, and an array that grew is asked again, a hundred times at most**: a monitor plugged in meanwhile
-  changes the arrays, and a signal cuts a call. A kernel that never settles then gives an error, not a loop.
-- **The crate opens no device and keeps no state**: whoever holds the session opens it, and gives the file.
-- **The calls meet a real kernel in [the test machine](test-machine.md) alone**, where `crates/yuna-kms/examples/describe.rs` reads the played screens and
-  lights one. Opening a display device that nobody holds takes it: never elsewhere.
+- **A commit asks for a flip's event by its token, and may do without**: the kernel refuses an event for a CRTC that is off and stays so, or for a
+  request that changes none, where a test of the same request passes. So what sets a whole display does not ask one of a CRTC that stays dark. Checked
+  in the test machine.
+- **A call that is cut short is made again as it was given**: the kernel writes its counts into the structure even then. That, an array that grew meanwhile,
+  and events without end are tried a hundred times at most: a kernel that never settles gives an error, or waits for the next call, not a loop.
+- **The crate opens no device and keeps no state**: whoever holds the session opens it, and gives the file. A file that is no display device's is
+  refused before the first call, whose number would mean something else there.
+- **The calls meet a real kernel in [the test machine](test-machine.md) alone**, where `crates/yuna-kms/examples/describe.rs` reads the played screens, turns
+  one off and lights it again. Opening a display device that nobody holds takes it: never elsewhere.
 
 This page was written with M2.31, under way: [its file](../plan/m2.31-the-kernels-display.md) says what comes.

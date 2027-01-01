@@ -14,8 +14,8 @@ Concerns: `.github/workflows`, `scripts/test_workflows.py`
 - **A change of Markdown files alone runs `scripts/check.sh docs`**, in a minute or two, and skips the rest.
 - **A pull request runs with read-only permissions, and no secret but the token that GitHub makes for the run**: its code
   may be a stranger's. Actions are pinned to a commit's hash.
-- **[The test machine](test-machine.md) has a workflow of its own**, on a change of its own files, of the flake or of the
-  crate `yuna-kms`, whose calls to the display are all that it runs of Yuna yet, and weekly: it takes GitHub's machines from no other push. It takes a minute and a half (2026-12-31), 36 s of it the story itself. The first milestone that runs Yuna in it starts it on Yuna's code too.
+- **[The test machine](test-machine.md) has a workflow of its own**, on a change of its own files, of the flake, of the
+  workspace's `Cargo.toml` and `Cargo.lock`, or of the crate `yuna-kms`, whose calls to the display are all that it runs of Yuna yet, and weekly: it takes GitHub's machines from no other push. It takes some two minutes and a quarter (2027-01-01). The first milestone that runs Yuna in it starts it on Yuna's code too.
 - **CI also runs each Monday**, so that a project at rest still learns of a new advisory against its dependencies.
 - **Neither CI nor a test uses a GPU**: they draw with the shell's own lavapipe.
 - **Fuzzing runs weekly, ten minutes a target, never on a push**: what it finds is no fault of that push. An input that broke

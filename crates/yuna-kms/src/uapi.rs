@@ -211,13 +211,10 @@ structures! {
 }
 
 /// What one of the kernel's calls takes.
-pub(crate) trait Argument {
+pub(crate) trait Argument: Copy {
     /// The call's number.
     const OPCODE: Opcode;
 }
-
-/// An [`Argument`] that holds no address: whatever its numbers, the kernel touches no memory of Yuna's but it.
-pub(crate) trait Plain: Argument {}
 
 macro_rules! numbers {
     (
@@ -296,15 +293,6 @@ numbers! {
     }
 }
 
-impl Plain for GemClose {}
-impl Plain for GetCap {}
-impl Plain for SetClientCap {}
-impl Plain for PrimeHandle {}
-impl Plain for GetEncoder {}
-impl Plain for FramebufferCommand {}
-impl Plain for DestroyBlob {}
-impl Plain for CloseFramebuffer {}
-
 impl ModeInfo {
     /// The same bytes as the kernel reads, for the blob that a CRTC's `MODE_ID` points to.
     pub fn to_bytes(&self) -> [u8; size_of::<ModeInfo>()] {
@@ -334,39 +322,6 @@ impl ModeInfo {
         }
         put(&self.name);
         bytes
-    }
-
-    /// The reverse; none for bytes of another length.
-    pub fn from_bytes(bytes: &[u8]) -> Option<ModeInfo> {
-        let bytes: &[u8; size_of::<ModeInfo>()] = bytes.try_into().ok()?;
-        let mut rest = bytes.as_slice();
-        let long = |rest: &mut &[u8]| {
-            let (field, after) = rest.split_first_chunk()?;
-            *rest = after;
-            Some(u32::from_ne_bytes(*field))
-        };
-        let short = |rest: &mut &[u8]| {
-            let (field, after) = rest.split_first_chunk()?;
-            *rest = after;
-            Some(u16::from_ne_bytes(*field))
-        };
-        Some(ModeInfo {
-            clock: long(&mut rest)?,
-            hdisplay: short(&mut rest)?,
-            hsync_start: short(&mut rest)?,
-            hsync_end: short(&mut rest)?,
-            htotal: short(&mut rest)?,
-            hskew: short(&mut rest)?,
-            vdisplay: short(&mut rest)?,
-            vsync_start: short(&mut rest)?,
-            vsync_end: short(&mut rest)?,
-            vtotal: short(&mut rest)?,
-            vscan: short(&mut rest)?,
-            vrefresh: long(&mut rest)?,
-            flags: long(&mut rest)?,
-            r#type: long(&mut rest)?,
-            name: rest.try_into().ok()?,
-        })
     }
 
     /// How many times a second it refreshes, in millihertz, from its clock: `vrefresh` is rounded to whole
@@ -444,24 +399,54 @@ mod tests {
         assert_eq!(ModeInfo::default().refresh_millihertz(), None);
     }
 
+    /// Each field holds another number, so that two exchanged would be seen.
     #[test]
-    fn a_mode_is_read_back_as_it_was_written() {
-        let mut name = [0; 32];
-        name[..9].copy_from_slice(b"3840x2160");
-        let mode = ModeInfo { name, ..fast() };
+    fn a_modes_bytes_lie_where_the_kernel_reads_them() {
+        let mode = ModeInfo {
+            clock: 0x0102_0304,
+            hdisplay: 0x1111,
+            hsync_start: 0x1212,
+            hsync_end: 0x1313,
+            htotal: 0x1414,
+            hskew: 0x1515,
+            vdisplay: 0x1616,
+            vsync_start: 0x1717,
+            vsync_end: 0x1818,
+            vtotal: 0x1919,
+            vscan: 0x1a1a,
+            vrefresh: 0x2b2b_2b2b,
+            flags: 0x2c2c_2c2c,
+            r#type: 0x2d2d_2d2d,
+            name: std::array::from_fn(|at| at as u8 + 0x40),
+        };
+        let long = |value: u32| value.to_ne_bytes().to_vec();
+        let short = |value: u16| value.to_ne_bytes().to_vec();
+        let wanted = [
+            ("clock", long(mode.clock)),
+            ("hdisplay", short(mode.hdisplay)),
+            ("hsync_start", short(mode.hsync_start)),
+            ("hsync_end", short(mode.hsync_end)),
+            ("htotal", short(mode.htotal)),
+            ("hskew", short(mode.hskew)),
+            ("vdisplay", short(mode.vdisplay)),
+            ("vsync_start", short(mode.vsync_start)),
+            ("vsync_end", short(mode.vsync_end)),
+            ("vtotal", short(mode.vtotal)),
+            ("vscan", short(mode.vscan)),
+            ("vrefresh", long(mode.vrefresh)),
+            ("flags", long(mode.flags)),
+            ("r#type", long(mode.r#type)),
+            ("name", mode.name.to_vec()),
+        ];
         let bytes = mode.to_bytes();
-        assert_eq!(ModeInfo::from_bytes(&bytes), Some(mode));
-        assert_eq!(ModeInfo::from_bytes(&bytes[1..]), None);
-        // Where the kernel reads each field: no padding lies between them.
-        let fields = STRUCTURES
+        let theirs = STRUCTURES
             .iter()
-            .find(|it| it.name == "drm_mode_modeinfo")
-            .expect("listed")
-            .fields;
-        let end = fields.iter().fold(0, |at, field| {
-            assert_eq!(field.offset, at, "{}", field.name);
-            at + field.size
-        });
-        assert_eq!(end, bytes.len());
+            .find(|structure| structure.name == "drm_mode_modeinfo")
+            .expect("it is listed");
+        assert_eq!(theirs.fields.len(), wanted.len());
+        for (field, (name, value)) in theirs.fields.iter().zip(wanted) {
+            assert_eq!(field.name, name);
+            assert_eq!(bytes[field.offset..][..field.size], value, "{name}");
+        }
     }
 }

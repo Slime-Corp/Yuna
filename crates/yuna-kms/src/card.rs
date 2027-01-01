@@ -22,23 +22,55 @@ use crate::uapi::{
     DRM_MODE_ATOMIC_NONBLOCK, DRM_MODE_ATOMIC_TEST_ONLY, DRM_MODE_FB_MODIFIERS,
     DRM_MODE_PAGE_FLIP_EVENT, DRM_MODE_PROP_BITMASK, DRM_MODE_PROP_ENUM, DestroyBlob, EventHeader,
     EventVblank, FramebufferCommand, GemClose, GetBlob, GetCap, GetConnector, GetEncoder, GetPlane,
-    GetProperty, ModeInfo, ObjectProperties, Plain, PlaneResources, PrimeHandle, PropertyEnum,
+    GetProperty, ModeInfo, ObjectProperties, PlaneResources, PrimeHandle, PropertyEnum,
     SetClientCap, Version, text,
 };
 
-/// How many times an array is asked again because it grew meanwhile, and a call because a signal or the
-/// driver cut it short. Each comes once in a while: a hundred in a row is a kernel that never answers.
+/// How many times an array is asked again because it grew meanwhile, a call because a signal or the driver cut it
+/// short, and the events read again. Each comes a few times in a row at most: a hundred is a kernel that never
+/// settles, and Yuna has other work.
 const TRIES: usize = 100;
+
+/// The number of display devices among the kernel's character devices: its
+/// `Documentation/admin-guide/devices.txt`.
+const DISPLAY_DEVICES: u32 = 226;
 
 /// How many events are read at once. A card has a few CRTCs, each with one flip at a time.
 const EVENTS_AT_ONCE: usize = 32;
 
 /// A display device, by its file: `/dev/dri/card0`, opened by whoever holds the session.
 ///
-/// The file does not wait when read: [`Card::on`] sees to it.
+/// The file is a display device's, and does not wait when read: [`Card::on`] sees to both.
 #[derive(Debug)]
 pub struct Card {
     file: OwnedFd,
+}
+
+/// An [`Argument`] that holds no address.
+///
+/// # Safety
+///
+/// Whatever its numbers, the kernel touches no memory of Yuna's but the structure itself.
+unsafe trait Plain: Argument {}
+
+macro_rules! plain {
+    ($($name:ident,)*) => {
+        $(
+            // SAFETY: its fields are numbers, handles and a descriptor, in the kernel's headers too.
+            unsafe impl Plain for $name {}
+        )*
+    };
+}
+
+plain! {
+    GemClose,
+    GetCap,
+    SetClientCap,
+    PrimeHandle,
+    GetEncoder,
+    FramebufferCommand,
+    DestroyBlob,
+    CloseFramebuffer,
 }
 
 /// A call of `T`'s number, with `T`.
@@ -94,6 +126,23 @@ fn value_of(flags: u32, told: u64) -> Option<u64> {
     1_u64.checked_shl(u32::try_from(told).ok()?)
 }
 
+/// Makes `call` with `argument` until nothing cuts it short. The kernel writes into the structure even then, so each
+/// try is given `argument` as it was; what the last one wrote is kept if it succeeds.
+fn whole<T: Copy>(argument: &mut T, mut call: impl FnMut(&mut T) -> Result<()>) -> Result<()> {
+    for _ in 0..TRIES {
+        let mut given = *argument;
+        match call(&mut given) {
+            Err(Errno::INTR | Errno::AGAIN) => {}
+            Err(error) => return Err(error),
+            Ok(()) => {
+                *argument = given;
+                return Ok(());
+            }
+        }
+    }
+    Err(Errno::AGAIN)
+}
+
 /// Asks until the arrays that `ask` was given have the length that the kernel wants, which a monitor plugged
 /// in meanwhile changes.
 fn until_it_fits<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
@@ -106,8 +155,13 @@ fn until_it_fits<T>(mut ask: impl FnMut() -> Result<Option<T>>) -> Result<T> {
 }
 
 impl Card {
-    /// On `file`, a display device's.
+    /// On `file`; `ENOTTY` for one that is no display device's, where the calls' numbers would mean something else.
     pub fn on(file: OwnedFd) -> Result<Card> {
+        let about = rustix::fs::fstat(&file)?;
+        let is_device = rustix::fs::FileType::from_raw_mode(about.st_mode).is_char_device();
+        if !is_device || rustix::fs::major(about.st_rdev) != DISPLAY_DEVICES {
+            return Err(Errno::NOTTY);
+        }
         let flags = rustix::fs::fcntl_getfl(&file)?;
         rustix::fs::fcntl_setfl(&file, flags | rustix::fs::OFlags::NONBLOCK)?;
         Ok(Card { file })
@@ -120,14 +174,11 @@ impl Card {
     /// Each address in `argument` is null, or that of as many elements as `argument` counts beside it, alive
     /// through the call, and no one else's if the kernel writes there.
     unsafe fn call<T: Argument>(&self, argument: &mut T) -> Result<()> {
-        for _ in 0..TRIES {
-            // SAFETY: the number is that of `T`'s call; the caller answers for the addresses.
-            match unsafe { ioctl(&self.file, Call(&mut *argument)) } {
-                Err(Errno::INTR | Errno::AGAIN) => {}
-                done => return done,
-            }
-        }
-        Err(Errno::AGAIN)
+        whole(argument, |given| {
+            // SAFETY: the file is a display device's, and the number that of `T`'s call there; the caller answers for
+            // the addresses.
+            unsafe { ioctl(&self.file, Call(given)) }
+        })
     }
 
     /// Makes a call that holds no address.
@@ -450,29 +501,25 @@ impl Kernel for Card {
         }
         let properties: Vec<u32> = settings.iter().map(|(_, property, _)| property.0).collect();
         let values: Vec<u64> = settings.iter().map(|(_, _, value)| *value).collect();
-        let (flags, user_data) = match commit {
-            Commit::Test => (DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_ALLOW_MODESET, 0),
-            Commit::Show { token, may_go_dark } => {
-                let dark = if may_go_dark {
-                    DRM_MODE_ATOMIC_ALLOW_MODESET
-                } else {
-                    0
-                };
-                (
-                    DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT | dark,
-                    token,
-                )
-            }
+        let (way, token, may_go_dark) = match commit {
+            Commit::Test { may_go_dark } => (DRM_MODE_ATOMIC_TEST_ONLY, None, may_go_dark),
+            Commit::Show { token, may_go_dark } => (DRM_MODE_ATOMIC_NONBLOCK, token, may_go_dark),
+        };
+        let told = token.map_or(0, |_| DRM_MODE_PAGE_FLIP_EVENT);
+        let dark = if may_go_dark {
+            DRM_MODE_ATOMIC_ALLOW_MODESET
+        } else {
+            0
         };
         let mut asked = Atomic {
-            flags,
+            flags: way | told | dark,
             count_objs: count(&objects)?,
             objs_ptr: read_address(&objects),
             count_props_ptr: read_address(&counts),
             props_ptr: read_address(&properties),
             prop_values_ptr: read_address(&values),
             reserved: 0,
-            user_data,
+            user_data: token.unwrap_or(0),
         };
         // SAFETY: `objects` and `counts` are as long as said, and the two others as the sum of `counts`; the
         // kernel only reads them.
@@ -480,17 +527,25 @@ impl Kernel for Card {
     }
 
     fn events(&self) -> Result<Vec<Event>> {
-        let mut bytes = [0; EVENTS_AT_ONCE * size_of::<EventVblank>()];
-        let mut events = Vec::new();
-        loop {
-            match rustix::io::read(&self.file, &mut bytes) {
-                Ok(0) | Err(Errno::AGAIN) => return Ok(events),
-                Ok(read) => read_events(&bytes[..read], &mut events),
-                Err(Errno::INTR) => {}
-                Err(error) => return Err(error),
-            }
+        all_events(|bytes| rustix::io::read(&self.file, bytes))
+    }
+}
+
+/// The events that `read` gives until it has none. An error that comes after some waits for the next call, which
+/// meets it again: those are not lost.
+fn all_events(mut read: impl FnMut(&mut [u8]) -> Result<usize>) -> Result<Vec<Event>> {
+    let mut bytes = [0; EVENTS_AT_ONCE * size_of::<EventVblank>()];
+    let mut events = Vec::new();
+    for _ in 0..TRIES {
+        match read(&mut bytes) {
+            Ok(0) | Err(Errno::AGAIN) => break,
+            Ok(length) => read_events(&bytes[..length], &mut events),
+            Err(Errno::INTR) => {}
+            Err(error) if events.is_empty() => return Err(error),
+            Err(_) => break,
         }
     }
+    Ok(events)
 }
 
 /// Adds to `events` those of `bytes`, whole ones as the kernel writes them. An event of another kind is passed
@@ -590,13 +645,74 @@ mod tests {
         assert_eq!(read(&short), []);
     }
 
-    /// A file that is no display's: the kernel's own refusal comes back.
+    /// The kernel writes its counts into the structure even when a signal cuts the call short: given back to it, they
+    /// would say more room than there is.
+    #[test]
+    fn a_call_cut_short_is_made_again_as_it_was() {
+        let mut argument = 3;
+        let mut given = Vec::new();
+        let mut answers = [Err(Errno::INTR), Err(Errno::AGAIN), Ok(())].into_iter();
+        let done = whole(&mut argument, |count| {
+            given.push(*count);
+            *count += 7;
+            answers.next().expect("no more calls than that")
+        });
+        assert_eq!((done, argument, given), (Ok(()), 10, vec![3, 3, 3]));
+
+        let refused = whole(&mut argument, |count| {
+            *count = 0;
+            Err(Errno::ACCESS)
+        });
+        assert_eq!((refused, argument), (Err(Errno::ACCESS), 10));
+    }
+
+    #[test]
+    fn a_kernel_that_never_settles_is_given_up() {
+        let mut calls = 0;
+        let cut_short = whole(&mut calls.clone(), |_| {
+            calls += 1;
+            Err(Errno::INTR)
+        });
+        assert_eq!((cut_short, calls), (Err(Errno::AGAIN), TRIES));
+
+        let mut asked = 0;
+        let growing = until_it_fits::<()>(|| {
+            asked += 1;
+            Ok(None)
+        });
+        assert_eq!((growing, asked), (Err(Errno::AGAIN), TRIES));
+    }
+
+    /// Two at each reading, and never an end: the rest waits for the next call.
+    #[test]
+    fn events_without_end_are_left_for_the_next_call() {
+        let two = event(DRM_EVENT_FLIP_COMPLETE, 5, 41).repeat(2);
+        let events = all_events(|bytes| {
+            bytes[..two.len()].copy_from_slice(&two);
+            Ok(two.len())
+        });
+        assert_eq!(events.map(|events| events.len()), Ok(2 * TRIES));
+        assert_eq!(all_events(|_| Err(Errno::INTR)), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn an_error_loses_no_event_read_before_it() {
+        let one = event(DRM_EVENT_FLIP_COMPLETE, 5, 41);
+        let mut answers = [Ok(one.len()), Err(Errno::IO), Err(Errno::IO)].into_iter();
+        let mut read = |bytes: &mut [u8]| {
+            bytes[..one.len()].copy_from_slice(&one);
+            answers.next().expect("no more readings than that")
+        };
+        assert_eq!(all_events(&mut read).map(|events| events.len()), Ok(1));
+        assert_eq!(all_events(&mut read), Err(Errno::IO));
+    }
+
+    /// A device of another kind, and a file that is no device: the calls' numbers mean something else there.
     #[test]
     fn a_file_that_is_no_display_is_refused() {
-        let file = std::fs::File::open("/dev/null").expect("it is there");
-        let card = Card::on(file.into()).expect("its flags are set");
-        assert_eq!(card.driver(), Err(Errno::NOTTY));
-        assert_eq!(card.ask_for_atomic(), Err(Errno::NOTTY));
-        assert_eq!(card.resources(), Err(Errno::NOTTY));
+        for path in ["/dev/null", "/proc/self/exe"] {
+            let file = std::fs::File::open(path).expect("it is there");
+            assert_eq!(Card::on(file.into()).err(), Some(Errno::NOTTY), "{path}");
+        }
     }
 }

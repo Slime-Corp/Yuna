@@ -142,7 +142,8 @@ pub struct Property {
     pub name: String,
     /// The kernel's `DRM_MODE_PROP_` flags.
     pub flags: u32,
-    /// For a range, its least and its greatest value.
+    /// For a range, its least and its greatest value; for a list, its values; for a bitmask, the places of its
+    /// bits, not what they are worth, which `names` gives.
     pub values: Vec<u64>,
     /// For one whose values have names, each name with the value to set; a bitmask's are its bits, to be joined.
     pub names: Vec<(String, u64)>,
@@ -219,14 +220,23 @@ impl Request {
 /// What to do with a [`Request`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Commit {
-    /// Say whether it would be taken, screens that go dark for a while included. Nothing changes.
-    Test,
-    /// Show it at the next refresh of each CRTC that it changes, each then telling a [`Event::Flipped`] with
-    /// `token`. Returns at once.
+    /// Say whether it would be taken. Nothing changes. It does not foresee what [`Commit::Show`] alone refuses:
+    /// `EBUSY`, and a token that no flip would give back.
+    Test {
+        /// As [`Commit::Show`] has it.
+        may_go_dark: bool,
+    },
+    /// Show it at the next refresh of each CRTC that it changes.
+    ///
+    /// The flip is not waited for, but the call is not free: the kernel may hold it until an older commit has
+    /// cleaned up behind itself, ten seconds at most.
     Show {
-        /// Given back by the event.
-        token: u64,
-        /// Whether the screens may go dark for a while, as a change of mode asks.
+        /// Given back by a [`Event::Flipped`] of each CRTC that it changes, one that it turns off included. The
+        /// kernel then refuses, by `EINVAL`, a request that changes no CRTC, and one that names a CRTC which is
+        /// off and stays so: without a token, it takes both, and tells nothing once done.
+        token: Option<u64>,
+        /// Whether the screens may go dark for a while, as a change of mode asks. Without it, a request that
+        /// needs it is refused by `EINVAL`.
         may_go_dark: bool,
     },
 }
@@ -250,7 +260,9 @@ pub enum Event {
 /// The kernel's calls on one display device.
 ///
 /// Each fails with the kernel's own error. Two tell more than a fault: `EACCES`, the display is another
-/// program's for now, and `EBUSY`, a CRTC has not shown its last frame yet.
+/// program's for now, and `EBUSY`, a CRTC has not shown its last frame yet. Three may be Yuna's own: `EAGAIN`, the
+/// kernel never settled, asked as often as is sensible; `E2BIG`, an array longer than the kernel counts; `EINVAL`, a
+/// framebuffer of more than four buffers.
 pub trait Kernel {
     /// The file to watch: readable when [`Kernel::events`] has some. None for one that is played.
     fn file(&self) -> Option<BorrowedFd<'_>>;
@@ -258,7 +270,10 @@ pub trait Kernel {
     /// The driver's name: `amdgpu`.
     fn driver(&self) -> Result<String>;
 
-    /// Asks for the atomic calls, and that every plane be told: `EOPNOTSUPP` from a driver without them.
+    /// Asks for the atomic calls, and that every plane be told: `EOPNOTSUPP` from a driver without them. To be
+    /// called before any other: [`Kernel::planes`] and [`Kernel::properties`] tell less without it, and
+    /// [`Kernel::commit`] is refused. A virtual machine's card whose cursor has a hot spot still hides its
+    /// cursor's plane.
     fn ask_for_atomic(&self) -> Result<()>;
 
     /// Whether a framebuffer may say its modifier.
@@ -268,7 +283,8 @@ pub trait Kernel {
     fn resources(&self) -> Result<Resources>;
 
     /// Connector `id`, as the kernel last saw it, or with `probe` as its monitor answers now, which may take
-    /// a tenth of a second. `ENOENT` for one that left.
+    /// a tenth of a second. While the display is another program's, the kernel does not ask the monitor, and
+    /// says nothing of it: the answer is as without `probe`. `ENOENT` for one that left.
     fn connector(&self, id: ConnectorId, probe: bool) -> Result<Connector>;
 
     /// The CRTCs that can drive encoder `id`.
@@ -311,7 +327,8 @@ pub trait Kernel {
     /// Does `commit` with `request`.
     fn commit(&self, request: &Request, commit: Commit) -> Result<()>;
 
-    /// The events come since the last call, oldest first; none when there are none. Never waits.
+    /// The events come since the last call, oldest first; none when there are none. Never waits. What comes
+    /// without end is left for the next call, [`Kernel::file`] still readable.
     fn events(&self) -> Result<Vec<Event>>;
 }
 
