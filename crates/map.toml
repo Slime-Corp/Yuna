@@ -122,6 +122,8 @@ uwui-x11 = { owner = "yuna-xwm" }
 zbus = { owner = "yuna-mcp" }
 # Vulkan (ADR-0203): no type of its own crosses yuna-render's interface.
 ash = { owner = "yuna-render" }
+# Opens libgbm and libudev as a real screen is opened (docs/rules/the-kernels-display.md).
+libloading = { owner = "yuna-kms" }
 # The process's logger, which the core installs for whoever runs it (`start_logging`).
 tracing-subscriber = { owner = "yuna-core" }
 
@@ -140,7 +142,10 @@ tracing-subscriber = { owner = "yuna-core" }
 "crates/yuna-bench/src/sandbox.rs" = { count = 1 }
 "crates/yuna-bench/src/wlcs/running.rs" = { count = 1 }
 "crates/yuna-input/src/xkb.rs" = { count = 18 }
+"crates/yuna-kms/src/buffers.rs" = { count = 12 }
 "crates/yuna-kms/src/card.rs" = { count = 18 }
+"crates/yuna-kms/src/hotplugs.rs" = { count = 9 }
+"crates/yuna-kms/src/library.rs" = { count = 2 }
 "crates/yuna-process/src/child.rs" = { count = 2 }
 "crates/yuna-process/src/guardian.rs" = { count = 2 }
 "crates/yuna-process/src/init.rs" = { count = 2 }

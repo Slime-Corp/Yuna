@@ -18,11 +18,13 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::rc::Rc;
 use std::time::Duration;
 
+use rustix::event::epoll;
 use rustix::io::Errno;
 use yuna_output::{Backend, Changed, Identity, Mode, Refused, Screen, Wanted};
 use yuna_types::OutputId;
 
 use crate::edid;
+use crate::hotplugs::Hotplugs;
 use crate::kernel::{
     BlobId, Commit, Connection, ConnectorId, Event, Framebuffer, FramebufferId, Kernel, Object,
     PlaneLayout, Request,
@@ -53,7 +55,7 @@ pub struct Buffer {
 /// A display device, whose monitors are screens. Its clones are the same one.
 pub struct Display<K> {
     card: Rc<RefCell<Held<K>>>,
-    /// Its file, apart from `card` so that it can be lent.
+    /// The file that is readable when it has something to tell, apart from `card` so that it can be lent.
     file: Option<Rc<OwnedFd>>,
 }
 
@@ -76,6 +78,8 @@ impl<K> fmt::Debug for Display<K> {
 struct Held<K> {
     kernel: K,
     buffers: Box<dyn Buffers>,
+    /// What tells of the monitors plugged in, if anything does.
+    hotplugs: Option<Box<dyn Hotplugs>>,
     known: Known,
     /// What is driven, by its output.
     driven: BTreeMap<OutputId, Driven>,
@@ -153,6 +157,7 @@ impl<K: Kernel + 'static> Display<K> {
         let card = Held {
             kernel,
             buffers,
+            hotplugs: None,
             known,
             driven: BTreeMap::new(),
             planned: Vec::new(),
@@ -169,21 +174,27 @@ impl<K: Kernel + 'static> Display<K> {
         })
     }
 
+    /// Has `hotplugs` tell when a monitor is plugged in or out: the display then looks at its connectors by itself.
+    pub fn follow(mut self, hotplugs: Box<dyn Hotplugs>) -> Result<Display<K>, Refused> {
+        let both = || -> rustix::io::Result<OwnedFd> {
+            let both = epoll::create(epoll::CreateFlags::CLOEXEC)?;
+            let (data, flags) = (epoll::EventData::new_u64(0), epoll::EventFlags::IN);
+            if let Some(file) = &self.file {
+                epoll::add(&both, file, data, flags)?;
+            }
+            epoll::add(&both, hotplugs.file(), data, flags)?;
+            Ok(both)
+        };
+        let both = both().map_err(refused("the monitors plugged in are not watched"))?;
+        self.file = Some(Rc::new(both));
+        self.card.borrow_mut().hotplugs = Some(hotplugs);
+        Ok(self)
+    }
+
     /// Looks at the connectors again: a monitor may have come or left, or its link may have failed, which the kernel asks
     /// to light again. The screens of those that left say so, and the core is told that the monitors changed.
     pub fn look_again(&mut self) {
-        let mut card = self.card.borrow_mut();
-        card.find_unplugged();
-        card.tell(Changed::Anew);
-        if card.away {
-            // All is lit again once it is back.
-            return;
-        }
-        for id in card.badly_linked() {
-            if let Err(why) = card.light(id) {
-                tracing::error!(output = id.0, %why, "a monitor whose link failed stays dark");
-            }
-        }
+        self.card.borrow_mut().look_again();
     }
 
     /// The display is Yuna's again, after another program had it: each monitor is driven as it was, black, and its
@@ -207,6 +218,21 @@ fn refused(why: &'static str) -> impl Fn(Errno) -> Refused {
 }
 
 impl<K: Kernel> Held<K> {
+    /// [`Display::look_again`].
+    fn look_again(&mut self) {
+        self.find_unplugged();
+        self.tell(Changed::Anew);
+        if self.away {
+            // All is lit again once it is back.
+            return;
+        }
+        for id in self.badly_linked() {
+            if let Err(why) = self.light(id) {
+                tracing::error!(output = id.0, %why, "a monitor whose link failed stays dark");
+            }
+        }
+    }
+
     /// Every monitor that is plugged in and that Yuna can drive: as the kernel last saw them, or with `probe` as they
     /// answer now, which takes time. Then the connectors of which nothing is known, as they are not read.
     fn plugged(&self, probe: bool) -> (Vec<Plugged>, Vec<ConnectorId>) {
@@ -551,6 +577,12 @@ impl<K: Kernel + 'static> Backend for Display<K> {
         // For all the screens at once, or the first asked would wake the core for the others'; and for those closed since,
         // or the file would stay readable. The core asks each for its news next.
         card.read_flips();
+        if card.hotplugs.as_mut().is_some_and(|it| it.have_come()) {
+            // The core is here already: what is found wakes it no more.
+            let wake = card.wake.take();
+            card.look_again();
+            card.wake = wake;
+        }
         if card.away { None } else { card.changed.take() }
     }
 

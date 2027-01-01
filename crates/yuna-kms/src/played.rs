@@ -926,9 +926,10 @@ impl Player {
         crtc.map_or_else(Vec::new, |crtc| crtc.shown.clone())
     }
 
-    /// How many events are to come or wait to be read: a real file stays readable until they are.
-    pub fn unread(&self) -> usize {
-        self.device.borrow().events.len()
+    /// When the soonest event that was not read comes, or came: a real file is readable from then on, until it is read.
+    pub fn next_event(&self) -> Option<Duration> {
+        let device = self.device.borrow();
+        device.events.iter().map(|(at, _)| *at).min()
     }
 
     /// How many blobs, buffers and framebuffers the file still holds: what a compositor that forgets some leaks.

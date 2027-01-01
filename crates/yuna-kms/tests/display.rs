@@ -3,14 +3,16 @@
 //! What any screen owes the core is in `crates/yuna-headless/tests/contract.rs`, which runs on it too.
 
 use std::cell::Cell;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
 use yuna_kms::played::{PlayedBuffers, PlayedKernel, PlayedMonitor, Player, Unreadable};
 use yuna_kms::uapi::DRM_MODE_FLAG_INTERLACE;
-use yuna_kms::{Buffer, Buffers, Crtcs, Display};
+use yuna_kms::{Buffer, Buffers, Crtcs, Display, Hotplugs};
 use yuna_output::{
     Backend, Changed, Mode, News, NotShown, RefreshAt, Refused, Screen, Show, Wanted, later,
 };
@@ -793,9 +795,57 @@ fn a_flip_of_no_screen_is_read() {
     bench.give(&mut all[0], true).expect("it takes the frame");
     drop(all);
     bench.pass(100 * MS);
-    assert_eq!(bench.player.unread(), 1);
+    assert!(bench.player.next_event().is_some());
     assert_eq!(bench.display.changed(), None);
-    assert_eq!(bench.player.unread(), 0);
+    assert_eq!(bench.player.next_event(), None);
+}
+
+/// What tells of the monitors plugged in, as a test says.
+#[derive(Debug)]
+struct Told {
+    file: Rc<OwnedFd>,
+}
+
+impl Hotplugs for Told {
+    fn file(&self) -> BorrowedFd<'_> {
+        self.file.as_fd()
+    }
+
+    fn have_come(&mut self) -> bool {
+        rustix::io::read(&self.file, &mut [0; 8]).is_ok()
+    }
+}
+
+/// A monitor plugged in is heard of by the display's one file, and the core, which is there already, is woken no more.
+#[test]
+fn a_display_looks_by_itself_once_it_is_told() {
+    let mut bench = Bench::new(vec![monitor(&[240]), None]);
+    let flags = EventfdFlags::NONBLOCK | EventfdFlags::CLOEXEC;
+    let file = Rc::new(eventfd(0, flags).expect("an eventfd"));
+    let told = Told {
+        file: Rc::clone(&file),
+    };
+    bench.display = bench.display.follow(Box::new(told)).expect("it is watched");
+    let is_readable = |display: &Display<PlayedKernel>| {
+        let file = display.file().expect("it has one");
+        let mut polled = [PollFd::new(&file, PollFlags::IN)];
+        let at_once = Timespec::default();
+        poll(&mut polled, Some(&at_once)).expect("it is asked") > 0
+    };
+    let _all = bench.open_all();
+    assert_eq!(bench.display.changed(), None);
+    assert!(!is_readable(&bench.display));
+
+    bench
+        .player
+        .plug("DP-2", PlayedMonitor::new(1920, 1080, &[60]));
+    rustix::io::write(&*file, &1_u64.to_ne_bytes()).expect("it is told");
+    assert!(is_readable(&bench.display));
+    assert_eq!(bench.display.changed(), Some(Changed::Anew));
+    assert!(!is_readable(&bench.display));
+    assert_eq!(bench.display.changed(), None);
+    assert_eq!(bench.woken(), 0);
+    assert_eq!(bench.display.monitors().len(), 2);
 }
 
 /// At rest, a monitor has no news to come, and nobody is woken. What it was given when nobody asked wakes no more.

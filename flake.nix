@@ -137,6 +137,9 @@
         YUNA_LINUX_HEADERS = "${pkgs.linuxHeaders}/include/drm";
         YUNA_LIBDRM_HEADERS = "${pkgs.lib.getDev pkgs.libdrm}/include/libdrm";
         YUNA_LIBDRM = "${pkgs.lib.getLib pkgs.libdrm}/lib";
+        # The headers of libgbm and libudev, which judge there what Yuna wrote of their functions.
+        YUNA_LIBGBM_HEADERS = "${pkgs.lib.getDev pkgs.libgbm}/include";
+        YUNA_LIBUDEV_HEADERS = "${pkgs.lib.getDev pkgs.systemdLibs}/include";
 
         # libdisplay-info, which judges Yuna's reading of a monitor's EDID there too, and the real EDIDs of its own tests.
         YUNA_LIBDISPLAY_INFO = "${pkgs.lib.getLib pkgs.libdisplay-info}/lib";
@@ -322,10 +325,10 @@
         };
       });
 
-      # What the test machine runs of the display's calls (crates/yuna-kms/examples/describe.rs), built from that
+      # What the test machine, and the owner by hand, run of the display's calls (crates/yuna-kms/examples), built from that
       # crate and those it needs alone: a change elsewhere builds nothing again.
-      describe = yuna.overrideAttrs (old: {
-        pname = "yuna-describe";
+      screens = yuna.overrideAttrs (old: {
+        pname = "yuna-screens";
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
@@ -339,22 +342,27 @@
         cargoBuildFlags = [
           "--package"
           "yuna-kms"
-          "--example"
-          "describe"
+          "--examples"
         ];
         installPhase = ''
-          install -D "$(find target -path '*/release/examples/describe')" $out/bin/describe
+          for example in describe screens; do
+            install -D "$(find target -path "*/release/examples/$example")" "$out/bin/$example"
+          done
         '';
         postInstall = null;
+        # Loaded as a real screen is opened; libgbm finds the card's driver where NixOS has it.
+        postFixup = ''
+          wrapProgram $out/bin/screens --prefix LD_LIBRARY_PATH : ${pkgs.libgbm}/lib:${pkgs.systemdLibs}/lib
+        '';
         meta = old.meta // {
-          description = "Prints what a display device has";
-          mainProgram = "describe";
+          description = "Has the monitors of a card do what Yuna asks of them";
+          mainProgram = "screens";
         };
       });
     in
     {
       packages.${system} = {
-        inherit yuna compose wlcs;
+        inherit yuna compose screens wlcs;
         default = yuna;
       };
 
@@ -362,7 +370,7 @@
       # scripts/desktop-tests.sh runs it, and `nix flake check` would too.
       checks.${system}.desktop-tests = pkgs.testers.runNixOSTest {
         imports = [ ./desktop-tests/machine.nix ];
-        nodes.machine.environment.systemPackages = [ describe ];
+        nodes.machine.environment.systemPackages = [ screens ];
       };
 
       devShells.${system} = {

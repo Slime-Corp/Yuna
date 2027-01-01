@@ -72,6 +72,11 @@ def story() -> None:
         assert name.startswith("Virtual-"), described
         assert described[-2:] == [f"turned off {name}", f"lit {name} at 1024x768"], described
 
+    with subtest("the monitors do what they owe the core, and one leaves while the other changes mode"):
+        status = "/sys/kernel/config/vkms/played/connectors/connector1/status"
+        for line in run(f"timeout 25 screens {device} --seconds 3 --unplug {status} 2>&1").splitlines():
+            machine.log(line)
+
     with subtest("a user logs in through greetd, by the keyboard, and the compositor takes the screens"):
         machine.wait_for_unit("greetd.service", timeout=SOON)
         machine.wait_for_file("/run/played-input", timeout=SOON)
