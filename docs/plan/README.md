@@ -11,13 +11,12 @@ what an ADR says, the file is right, and names the ADR.
 
 What agents lack comes first, unless a part about to be replaced would have to be built twice.
 
-1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d to M2.12f, on 2026-12-30; M2.26 to M2.28, on 2026-12-31.
+1. M2.9, M2.12c and M2.20, done on 2026-12-28; M2.10 and M2.21, on 2026-12-29; M2.12d to M2.12f, on 2026-12-30; M2.26 to M2.28, on 2026-12-31; M2.15, the other protocols, on 2027-01-01.
 2. [M2.13](m2.13-xdg-shell-and-popups.md), with the popups of layer surfaces: a headless shell then needs no other compositor.
-3. [M2.15, the other protocols](m2.15-the-other-protocols.md).
-4. M2.22, the outputs, M2.23, [the core](../rules/core.md), and M2.24, the event loop, done on 2026-12-30.
-5. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
+3. M2.22, the outputs, M2.23, [the core](../rules/core.md), and M2.24, the event loop, done on 2026-12-30.
+4. [M2.16, the store](m2.16-the-store.md); [M2.17](m2.17-the-x11-manager.md), which makes `yuna-xwm`;
    [M2.19](m2.19-smithay-removed.md), which then removes Smithay alone.
-6. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
+5. [M2.25, Wayland's wire](m2.25-waylands-wire.md), and 2a's gate review.
 
 M2.11, uwui hosted, is at Stage 2c ([ADR-0230](../adr/0230-uwui-hosted-in-yuna-once-pluto-runs-on-it.md)).
 
