@@ -140,7 +140,10 @@ fn in_c(name: &str, pointed: &[(&str, &str)]) -> String {
     ];
     let mut all = pointed.iter().chain(&known);
     let found = all.find(|(rust, _)| *rust == name);
-    found.unwrap_or_else(|| panic!("no type of C for {name}")).1.to_owned()
+    found
+        .unwrap_or_else(|| panic!("no type of C for {name}"))
+        .1
+        .to_owned()
 }
 
 fn from_the_shell(name: &str) -> String {

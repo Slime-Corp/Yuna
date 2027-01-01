@@ -63,7 +63,30 @@ kill %1; journalctl -k -b --since -3min > hang-kernel.txt
 Bring back `hang.txt`, `hang-yuna.log` and `hang-kernel.txt`, and say whether the two pictures are alike and what became of the
 desktop on its own console. `renderD128` is the card on that machine; `ls -l /dev/dri/by-path` tells it.
 
-## 4. The tours
+## 4. Yuna's calls to the display, on the real monitors
+
+What only a real driver says of `yuna-kms`, before anything is built on it ([M2.31](plan/m2.31-the-kernels-display.md)). Both monitors, plugged in and on,
+show **black** for a minute or so: lit, given frames for 30 s, left at rest, moved through two of their other modes and back, turned off in turn and lit again.
+It writes nothing on the card that the next program does not set anew, and ends by itself, 90 s after its start at the latest.
+
+In the usual session, which stays open, build it and find the card:
+
+```sh
+nix build github:HoneySlatt/Yuna#screens --out-link yuna-screens
+ls -l /dev/dri/by-path            # the graphics card's line that ends in cardN: its N is below, in the place of 1
+```
+
+Then log in on a text console (Ctrl+Alt+F3) and, in the same folder:
+
+```sh
+yuna-screens/bin/screens /dev/dri/card1 --seconds 30 > screens.txt 2>&1
+```
+
+Change no console while it runs. The text may not come back by itself once it ends: Ctrl+Alt+F1, or the usual session's own number, brings the desktop back.
+Bring back `screens.txt`, whose last line begins with `sound:` when all went well, and say what each monitor did: black and lit, no signal, a flash, a wrong size. If it says
+`Permission denied`, the console's login did not get the card: bring that back too, and do not try as root.
+
+## 5. The tours
 
 At Stage 2's exit, with Yuna among the rivals: one command that runs every rival on the real
 display in turn ([ADR-0075](adr/0075-the-rivals-measured-headless-now-on-a-real-display-at-stage-2s-exit.md)).

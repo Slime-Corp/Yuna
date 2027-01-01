@@ -1,6 +1,6 @@
 # How Yuna drives the monitors
 
-Concerns: `crates/yuna-kms/src/display.rs`, `crates/yuna-kms/src/display`, `crates/yuna-kms/src/played.rs`, `crates/yuna-kms/tests/display.rs`
+Concerns: `crates/yuna-kms/src/display.rs`, `crates/yuna-kms/src/display`, `crates/yuna-kms/src/played.rs`, `crates/yuna-kms/tests/display.rs`, `crates/yuna-kms/tests/screens`
 
 `Display`, in `yuna-kms`, is the [backend](outputs.md) of the monitors plugged in, on [the kernel's calls](the-kernels-display.md). A monitor that is
 driven has to itself a *CRTC*, the part of the card that gives it its pictures, and that CRTC's primary *plane*, which reads them from memory.
@@ -42,14 +42,16 @@ driven has to itself a *CRTC*, the part of the card that gives it its pictures, 
   not: the core has its answer, and would ask the same without end. Checked by `a_monitor_refused_as_it_opens`.
 - **A card that does not answer, or a connector, says nothing of its monitors**: none is taken for unplugged. Checked by `a_card_that_is_not_read_loses_no_monitor`.
 - **At another rate, a monitor keeps its picture**: nothing else would draw it again. Checked by `a_monitor_keeps_its_picture_at_another_rate`.
+- **The display looks by itself when it is told that a monitor was plugged in or out**, as the core asks it what changed; one file tells of that and of the flips. Checked by
+  `a_display_looks_by_itself_once_it_is_told`.
 - **What is made is let go of**: a buffer's handle once its framebuffer exists, a mode's blob once it is committed, a framebuffer once its monitor shows
   another. Checked by `a_display_leaves_nothing_behind`.
 - **The played kernel refuses what a real one does**, as read in the kernel's code, and the strictest driver's way where they differ. The same steps run on it and, in
-  [the test machine](test-machine.md), on the real one (`crates/yuna-kms/tests/calls/steps.rs`): a played kernel that is kinder proves nothing. No shipped program runs on it.
+  [the test machine](test-machine.md), on the real one (`crates/yuna-kms/tests/calls/steps.rs`, and `crates/yuna-kms/tests/screens/steps.rs` for what a display owes the core): a played kernel that is kinder proves nothing. No shipped program runs on it.
 - **Not driven**: an interlaced mode, a rate that varies, a headset, which says that it is no desktop's. Checked by
   `a_headset_and_interlaced_modes_are_not_driven`.
 
 ## Not built yet
 
-- **The pictures**: each monitor shows one black buffer until the real ones come, with the monitors plugged in and out as it runs, and the same tests on the
-  test machine's kernel. They come with M2.31, under way: [its file](../plan/m2.31-the-kernels-display.md) says in what order. Until then no program of Yuna's runs on `Display`.
+- **The pictures**: each monitor shows one black buffer until [M2.36](../plan/m2.36-frames-on-a-real-screen.md) draws in the real ones. Until [M2.35](../plan/README.md) no program of
+  Yuna's runs on `Display`.
