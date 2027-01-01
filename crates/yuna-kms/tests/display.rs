@@ -511,6 +511,9 @@ fn what_leaves_gives_its_place() {
     for crtcs in [1, 2] {
         let plugged = vec![monitor(&[240, 60]), monitor(&[240, 60])];
         let mut bench = Bench::with_crtcs(crtcs, plugged);
+        if crtcs == 2 {
+            bench.player.reach_only("DP-2", Crtcs(0b10));
+        }
         let fast = bench.wanted(0);
         let first = bench.try_open(1, &fast[0]).expect("it opens");
         bench.player.give_at_most(Some(2_080 * 1_120 * 250 / 1_000));

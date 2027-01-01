@@ -331,7 +331,7 @@ What the emulation does not reproduce of the owner's monitor, from its two trace
   (`yuna-kms`, `Commit::Settle`): every other output waits meanwhile. No program runs on it yet. Paid with the display's own
   thread ([M2.36](plan/m2.36-frames-on-a-real-screen.md)).
 - While the only monitors plugged in are all refused, a locker never hears `locked`: each output is waited for, and a dark one shows no frame. No program runs on a
-  display yet. Paid with the locking of the desktop's session (2c).
+  display yet. Paid with [the lock on the desktop](plan/m2.38-the-lock-on-the-desktop.md).
 - While another program has the display, each change is still drawn, then lost (`showing.rs`, `frame_not_wanted`): a video on Yuna would take the GPU
   from what runs on another console. Paid with the session's pauses ([M2.32](plan/m2.32-the-session-and-the-keeper.md)), which stop all drawing.
 
